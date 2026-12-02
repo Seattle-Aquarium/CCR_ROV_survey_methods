@@ -134,5 +134,5 @@ class Sink:
                 self.sent += 1
                 self._broken = False
 
-        except Exception as exc:
+        except Exception:
             self.dropped += 1

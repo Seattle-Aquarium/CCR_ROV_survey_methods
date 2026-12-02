@@ -57,20 +57,16 @@ QTPY_APL_DESKTOP = {
     "uart_tx": None,  # None = use MicroPython's default for the board (GPIO20)
     "uart_rx": None,  # (GPIO5)
     "tx_control_pin": 26,  # A3
-
     # The "A0" and "A1" pins on the QtPy can be mapped to UART0
     "debug_uart_id": 0,
     "debug_uart_tx": 28,
     "debug_uart_rx": 29,
-    
     "pwm_pin": 27,  # A2
-
     "i2c_id": 1,
     "i2c_sda": 22,  # STEMMA QT
     "i2c_scl": 23,
     "local_echo": True,  # The QtPy can't run the RTS signal on the transceiver
 }
-
 
 
 def machine_name():
