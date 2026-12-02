@@ -22,6 +22,8 @@ firmware assumed before there was more than one board.
 
 import os
 
+# This is the the configuration for the original Pico development
+# board
 PICO = {
     "name": "pico",
     "uart_id": 0,
@@ -34,12 +36,32 @@ PICO = {
     "local_echo": False,
 }
 
+
+# This is the configuration for the QtPy currently installed on Lutris
 QTPY = {
     "name": "qtpy",
     "uart_id": 1,
     "uart_tx": None,  # None = MicroPython's default for the board (GPIO20)
     "uart_rx": None,  # (GPIO5)
     "pwm_pin": 29,  # A0
+    "i2c_id": 1,
+    "i2c_sda": 22,  # STEMMA QT
+    "i2c_scl": 23,
+    "local_echo": True,  # The QtPy can't run the RTS signal on the transceiver
+}
+
+# Development QtPy at APL
+QTPY_APL_DESKTOP = {
+    "name": "qtpy",
+    "uart_id": 1,
+    "uart_tx": None,  # None = use MicroPython's default for the board (GPIO20)
+    "uart_rx": None,  # (GPIO5)
+    "tx_control_pin": 26,  # A3
+    # The "A0" and "A1" pins on the QtPy can be mapped to UART0
+    "debug_uart_id": 0,
+    "debug_uart_tx": 28,
+    "debug_uart_rx": 29,
+    "pwm_pin": 27,  # A2
     "i2c_id": 1,
     "i2c_sda": 22,  # STEMMA QT
     "i2c_scl": 23,
@@ -59,4 +81,6 @@ def detect(name=None):
     name = machine_name() if name is None else name
     if "QT Py" in name or "QTPY" in name.upper().replace(" ", ""):
         return QTPY
+    elif "APL" in name:
+        return QTPY_APL_DESKTOP
     return PICO
