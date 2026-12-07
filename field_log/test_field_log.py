@@ -126,6 +126,106 @@ def test_transect_names_are_unique_across_the_day():
     assert len(set(names)) == len(names)
 
 
+# ---------------------------------------------------------------- notes
+
+
+def app_note_tags() -> dict[str, bool]:
+    """The app's tag table: id -> whether it means surveying stopped."""
+    m = re.search(r"^const NOTE_TAGS = \[(.*?)^\];", app_source(), re.S | re.M)
+    assert m, "NOTE_TAGS not found in index.html"
+    tags = {}
+    for line in m.group(1).splitlines():
+        got = re.search(r"id: '([^']+)'", line)
+        if got:
+            tags[got.group(1)] = "pause: true" in line
+    assert tags, "no tags parsed out of NOTE_TAGS"
+    return tags
+
+
+def example_notes() -> list[dict]:
+    return json.loads(EXAMPLE.read_text(encoding="utf-8"))["field_log"]["notes"]
+
+
+def test_notes_ride_along_without_breaking_the_plan():
+    """A timestamped note is extra, like the positions and the targets.
+
+    They live under ``field_log`` rather than inside a transect because the
+    useful ones happen *between* transects -- the ROV disarms on the way back
+    up. survey.py never sees them, and must not care that they are there.
+    """
+    assert len(example_notes()) == 4
+    assert SurveyPlan.load(EXAMPLE).validate() == []
+
+
+def test_every_note_tag_is_one_the_app_offers():
+    offered = app_note_tags()
+    for n in example_notes():
+        if n["tag"] is not None:
+            assert n["tag"] in offered, f"{n['tag']} is not in NOTE_TAGS"
+
+
+def test_a_note_is_placed_in_the_transect_that_contains_it():
+    """``in_transect`` is resolved when the file is written; check the arithmetic.
+
+    Recomputed here from survey.py's own view of each transect rather than
+    trusting what the app wrote, so a drift between the two shows up as a
+    failure instead of as a note filed against the wrong transect.
+    """
+    plan = SurveyPlan.load(EXAMPLE)
+    by_name = {t.name: t for s in plan.sites for t in s.transects}
+
+    for n in example_notes():
+        at = parse_hhmmss(n["tc"])
+        holding = [
+            name for name, t in by_name.items()
+            if t.start_s() <= (at + 86400 if at < t.start_s() else at) <= t.end_s()
+        ]
+        assert holding == ([n["in_transect"]] if n["in_transect"] else []), (
+            f"the note at {n['tc']} says in_transect={n['in_transect']!r}, "
+            f"but survey.py puts it in {holding}"
+        )
+
+
+def test_a_note_saying_surveying_stopped_sits_inside_a_pause():
+    """The two features have to agree.
+
+    A note reading "Cockpit disarmed" inside a transect whose pauses do not
+    cover that moment means the minute is still filed as survey imagery --
+    the contradiction the app offers to resolve at the moment it is logged,
+    and warns about on the export screen if the offer was declined.
+    """
+    stops = {k for k, pauses in app_note_tags().items() if pauses}
+    assert stops, "no tag is marked as stopping the surveying"
+    by_name = {t.name: t for s in SurveyPlan.load(EXAMPLE).sites for t in s.transects}
+
+    checked = 0
+    for n in example_notes():
+        if n["tag"] not in stops or not n["in_transect"]:
+            continue
+        t = by_name[n["in_transect"]]
+        at = parse_hhmmss(n["tc"])
+        at = at + 86400 if at < t.start_s() else at
+        assert any(a <= at <= b for a, b in t.pause_spans()), (
+            f"{t.name} has a {n['tag']} note at {n['tc']} that no pause covers"
+        )
+        checked += 1
+    assert checked, "the example should exercise at least one of these"
+
+
+def test_the_time_is_stamped_before_the_text_is_typed():
+    """The invariant the whole feature rests on.
+
+    Stamping when the note is *saved* would fold however long it took to find
+    the words into the timestamp -- which is the error this app exists to
+    remove. ``addNote`` must take the instant first and open the dialog after.
+    """
+    m = re.search(r"^function addNote\(\) \{(.*?)^\}", app_source(), re.S | re.M)
+    assert m, "addNote not found in index.html"
+    body = m.group(1)
+    assert "stamp(Date.now())" in body
+    assert body.index("stamp(Date.now())") < body.index("openNote(")
+
+
 # ---------------------------------------------------------------- the clock
 
 

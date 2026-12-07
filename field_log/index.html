@@ -117,6 +117,33 @@ button.sec {
 }
 button.sec:disabled { opacity: .4; }
 button.sec.warnish { border-color: var(--warn); color: var(--warn); }
+button.sec.notebtn { border-color: var(--action); color: var(--action); }
+button.sec.quiet { min-height: 46px; font-size: 13.5px; font-weight: 600;
+                   background: none; border-style: dashed; color: var(--body); }
+
+/* ---- tag chips --------------------------------------------------- */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.chips button {
+  flex: 1 1 auto; min-width: 42%; min-height: 54px; padding: 0 12px;
+  border-radius: 11px; font-size: 15px; font-weight: 700; text-align: left;
+  background: var(--chip); color: var(--action); border: 1.5px solid transparent;
+}
+.chips button .why { display: block; font-size: 10.5px; font-weight: 600;
+                     opacity: .75; letter-spacing: .03em; text-transform: uppercase; }
+
+/* ---- notes on the deck ------------------------------------------- */
+ol#notes { list-style: none; margin: 10px 0 0; padding: 0; }
+ol#notes li {
+  border-left: 3px solid var(--action); border-radius: 0 8px 8px 0;
+  background: var(--panel); margin-bottom: 7px; padding: 8px 10px;
+  display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: baseline;
+}
+ol#notes li.flagged { border-left-color: var(--warn); }
+ol#notes .ntime { font-size: 15px; font-weight: 700; }
+ol#notes .ntag { font-size: 11px; font-weight: 800; letter-spacing: .05em;
+                 text-transform: uppercase; color: var(--body); }
+ol#notes .ntext { grid-column: 1 / 4; font-size: 14.5px; }
+ol#notes .nwhere { grid-column: 1 / 4; font-size: 11.5px; color: var(--body); }
 
 #elapsed { text-align: center; font-size: 15px; color: var(--body); min-height: 22px; }
 #elapsed b { color: var(--fg); font-size: 17px; }
@@ -254,13 +281,18 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
       <div id="elapsed"></div>
       <div id="row2">
         <button class="sec warnish" id="btn-pause" type="button" disabled>Pause</button>
-        <button class="sec" id="btn-undo" type="button" disabled>Undo last</button>
+        <button class="sec notebtn" id="btn-note" type="button">+ Note</button>
       </div>
+      <button class="sec quiet" id="btn-undo" type="button" disabled>Undo last</button>
     </div>
 
     <h2>Today <span id="sitechip" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h2>
     <ol id="list"></ol>
     <p class="hint" id="deckhint"></p>
+
+    <h2 id="noteshead">Notes</h2>
+    <ol id="notes"></ol>
+    <p class="hint" id="noteshint"></p>
   </section>
 
   <!-- =========================== FLIGHT =========================== -->
@@ -382,6 +414,32 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
   <div class="dbody" id="sheetbody"></div>
 </dialog>
 
+<!-- note editor. The time is already stamped by the time this opens, so
+     typing into it can take as long as it takes. -->
+<dialog id="notesheet">
+  <div class="dhead">
+    <b id="notetitle">Note</b>
+    <button type="button" id="note-cancel">Cancel</button>
+  </div>
+  <div class="dbody">
+    <div class="timefield">
+      <div style="flex:1">
+        <label for="n-time">Time (TC-25)</label>
+        <input id="n-time" class="mono" inputmode="numeric" autocomplete="off" placeholder="hh:mm:ss">
+      </div>
+      <button type="button" data-now="n-time">Now</button>
+    </div>
+    <p class="hint" id="n-where"></p>
+    <label>What happened</label>
+    <div class="chips" id="n-chips"></div>
+    <label for="n-text">In your own words</label>
+    <textarea id="n-text" placeholder="Optional. The tag above is enough on its own."></textarea>
+    <button class="big" id="n-save" type="button">Save note</button>
+    <button class="big ghost" id="n-delete" type="button"
+            style="border-color:var(--stop);color:var(--stop);display:none">Delete this note</button>
+  </div>
+</dialog>
+
 <script>
 'use strict';
 /* =====================================================================
@@ -435,6 +493,29 @@ const POST = [
   'Turn off cameras', 'Disarm ROV', 'Stop monitoring', 'Close Cockpit',
   'Disable DVL', 'Logs to flights folder', 'Flight folder to SSD',
 ];
+
+/** The things that actually recur, so the common note is two taps and no
+ *  keyboard. Typing on a wet phone in a swell is the reason notes do not get
+ *  written down, so the tag alone has to be a complete note.
+ *
+ *  `pause: true` marks the ones that mean *this minute was not survey
+ *  imagery* -- the same three survey.py names in its Pause docstring
+ *  (Cockpit disarmed, the video glitched, a minute spent getting the ROV back
+ *  where it was). Tagging one of those during a transect offers to open a
+ *  pause from that moment, because a note saying the feed died and a transect
+ *  that still claims the minute as surveyed is a contradiction nobody
+ *  downstream can resolve. */
+const NOTE_TAGS = [
+  { id: 'observation', label: 'Observation',     why: 'worth coming back to' },
+  { id: 'video',       label: 'Camera cut out',  why: 'not survey imagery', pause: true },
+  { id: 'disarm',      label: 'ROV disarmed',    why: 'not survey imagery', pause: true },
+  { id: 'off-line',    label: 'Off transect',    why: 'not survey imagery', pause: true },
+  { id: 'dvl',         label: 'DVL lost bottom', why: 'altitude unreliable' },
+  { id: 'tether',      label: 'Tether',          why: 'snag or tension' },
+  { id: 'visibility',  label: 'Visibility',      why: 'conditions changed' },
+  { id: 'other',       label: 'Other',           why: 'write it below' },
+];
+const tagById = (id) => NOTE_TAGS.find((t) => t.id === id) || null;
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -530,6 +611,7 @@ function blankDay() {
     clock_check: null,
     pre: {}, post: {},
     sites: [{ name: '', transects: [] }],
+    notes: [],
     active: 0,
     running: null,
   };
@@ -564,6 +646,15 @@ function normalise(d) {
   for (const key of ['project', 'vessel', 'lead', 'personnel', 'vehicle', 'device_label']) {
     if (typeof d[key] !== 'string') d[key] = '';
   }
+  if (!Array.isArray(d.notes)) d.notes = [];
+  // A note whose stamp is missing cannot be placed on the clock, and a list
+  // row that throws takes the deck down. Drop it rather than render it.
+  d.notes = d.notes.filter((n) => n && n.at && typeof n.at.tc === 'string');
+  d.notes.forEach((n) => {
+    if (typeof n.tag !== 'string') n.tag = '';
+    if (typeof n.text !== 'string') n.text = '';
+    if (!n.id) n.id = `n${Math.random().toString(36).slice(2)}`;
+  });
   if (!d.sites.length) d.sites = blank.sites;
   d.sites.forEach((site_) => {
     if (typeof site_.name !== 'string') site_.name = '';
@@ -795,7 +886,9 @@ function findIdx(t) {
  *  Rendering
  * ------------------------------------------------------------------ */
 
-function renderAll() { paintBig(); renderList(); renderFlight(); renderSites(); renderExport(); }
+function renderAll() {
+  paintBig(); renderList(); renderNotes(); renderFlight(); renderSites(); renderExport();
+}
 
 function paintBig() {
   const r = runningT();
@@ -1091,6 +1184,183 @@ function renderPauses(t) {
 }
 
 /* ------------------------------------------------------------------ *
+ *  Notes
+ *
+ *  A note is a moment, not a paragraph. "The feed cut out" is only useful if
+ *  it carries the second it happened: on the same TC-25 clock as the transect
+ *  times, it lands at a frame in the footage and a row in the telemetry, and
+ *  whoever is cutting the video a month later can go straight to it.
+ *
+ *  So the time is stamped when the button is pressed and the typing happens
+ *  afterwards, in a dialog that can stay open as long as it likes. The
+ *  alternative -- stamping when the note is saved -- would put however long
+ *  it took to find the words into the timestamp, which is exactly the error
+ *  the whole app exists to remove.
+ *
+ *  Notes belong to the day rather than to a transect, because the useful ones
+ *  happen between transects: the ROV disarms on the way back up, something
+ *  swims past while the vehicle is being repositioned. Which transect a note
+ *  fell inside is worked out from its time when the file is written, so a
+ *  note is never stranded by a transect being retimed afterwards.
+ * ------------------------------------------------------------------ */
+
+let noteDraft = null;      // the note being edited (a copy)
+let noteTarget = null;     // the note in S.notes it came from, or null if new
+
+/** Which transect a time of day falls inside, or null.
+ *
+ *  Worked out in each transect's own frame, so a note at 00:04 inside a
+ *  transect that started at 23:58 is after midnight rather than nearly a day
+ *  early -- the same convention Transect._in_frame uses. */
+function transectAt(tc) {
+  const v = parseHhmmss(tc);
+  if (v == null) return null;
+  for (const row of allTransects()) {
+    const a = parseHhmmss(row.t.start?.tc);
+    if (a == null) continue;
+    // Whole seconds at both ends. Every time here was truncated to the second
+    // when it was stamped, so measuring the open end with live elapsed
+    // milliseconds instead would put the edge a fraction of a second short --
+    // and a note pressed one second after the transect started would come back
+    // as being outside it.
+    let e = parseHhmmss(row.t.end?.tc ?? hhmmss(new Date()));
+    if (e == null) continue;
+    if (e < a) e += SECONDS_PER_DAY;
+    const nv = v < a ? v + SECONDS_PER_DAY : v;
+    if (nv >= a && nv <= e) return row;
+  }
+  return null;
+}
+
+function addNote() {
+  const at = stamp(Date.now());        // the object itself, so a late fix lands on it
+  buzz(20);
+  openNote({ id: `n${at.epoch_ms}`, at, tag: '', text: '' }, null);
+}
+
+function openNote(note, target) {
+  noteDraft = { ...note, at: { ...note.at } };
+  noteTarget = target;
+  $('#notetitle').textContent = target ? 'Note' : `Note at ${note.at.tc}`;
+  $('#n-time').value = note.at.tc;
+  $('#n-text').value = note.text || '';
+  $('#n-delete').style.display = target ? '' : 'none';
+  paintChips();
+  paintNoteWhere();
+  $('#notesheet').showModal();
+}
+
+function paintChips() {
+  const host = $('#n-chips');
+  host.innerHTML = '';
+  for (const tag of NOTE_TAGS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.innerHTML = `${esc(tag.label)}<span class="why">${esc(tag.why)}</span>`;
+    const on = noteDraft.tag === tag.id;
+    b.setAttribute('aria-pressed', String(on));
+    if (on) b.style.borderColor = 'var(--action)';
+    b.addEventListener('click', () => {
+      noteDraft.tag = noteDraft.tag === tag.id ? '' : tag.id;
+      // A brand new note with nothing typed into it is finished the moment a
+      // tag is chosen: saving it here makes the common note two taps and no
+      // keyboard, which is the difference between notes being kept and not.
+      if (!noteTarget && noteDraft.tag && !$('#n-text').value.trim()) saveNote();
+      else paintChips();
+    });
+    host.appendChild(b);
+  }
+}
+
+function paintNoteWhere() {
+  const row = transectAt($('#n-time').value.trim() || noteDraft.at.tc);
+  const p = noteDraft.at.position;
+  const where = row ? `Inside ${row.t.name}.` : 'Between transects.';
+  const pos = p
+    ? ` Position ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (\u00b1${p.accuracy_m} m).`
+    : ' No position recorded.';
+  $('#n-where').textContent = where + pos;
+}
+
+function saveNote() {
+  const typed = $('#n-time').value.trim();
+  if (parseHhmmss(typed) == null) { toast(`${typed} is not hh:mm:ss.`); return; }
+  if (typed !== noteDraft.at.tc) {
+    noteDraft.at = { ...noteDraft.at, tc: typed, tc25: `${typed}:00`, edited: true };
+  }
+  noteDraft.text = $('#n-text').value.trim();
+  if (!noteDraft.tag && !noteDraft.text) { toast('Pick a tag or write something.'); return; }
+
+  snapshot();
+  if (noteTarget) Object.assign(noteTarget, noteDraft);
+  else S.notes.push(noteDraft);
+  S.notes.sort((a, b) => (parseHhmmss(a.at.tc) ?? 0) - (parseHhmmss(b.at.tc) ?? 0));
+
+  const saved = noteTarget || noteDraft;
+  const tag = tagById(saved.tag);
+  save(); renderAll();
+  $('#notesheet').close();
+
+  // A note saying the minute was not survey imagery, inside a transect that
+  // still claims it, is a contradiction nobody downstream can resolve. Offer
+  // the pause here, while the operator still knows what happened -- offer,
+  // not impose: only they know whether the vehicle was still on line.
+  const r = runningT();
+  if (tag?.pause && r && !r.pauses.some((x) => !x.end) && transectAt(saved.at.tc)?.t === r) {
+    toast(`${tag.label} at ${saved.at.tc}.`, `Pause ${r.name} from here`,
+      () => pauseFrom(saved.at));
+  } else {
+    toast(`Noted at ${saved.at.tc}.`, 'Edit', () => openNote(saved, saved));
+  }
+}
+
+function pauseFrom(at) {
+  const r = runningT();
+  if (!r) { toast('That transect has ended -- add the pause from its Edit screen.'); return; }
+  if (r.pauses.some((p) => !p.end)) { toast(`${r.name} is already paused.`); return; }
+  snapshot();
+  r.pauses.push({ start: { ...at }, end: null });
+  save(); renderAll();
+  toast(`${r.name} paused from ${at.tc}. Tap Resume when it is back on line.`);
+}
+
+function renderNotes() {
+  const ol = $('#notes');
+  ol.innerHTML = '';
+  if (!S.notes.length) {
+    $('#noteshint').textContent = 'Nothing noted. + Note stamps the moment you press it; '
+      + 'what you type afterwards does not change the time.';
+    return;
+  }
+  $('#noteshint').textContent = '';
+  for (const n of S.notes) {
+    const tag = tagById(n.tag);
+    const row = transectAt(n.at.tc);
+    const li = document.createElement('li');
+    if (tag?.pause) li.className = 'flagged';
+    li.innerHTML = `
+      <span class="ntime mono">${esc(n.at.tc)}</span>
+      <span class="ntag">${esc(tag ? tag.label : 'note')}</span>
+      <button class="tgo" type="button">Edit</button>
+      ${n.text ? `<span class="ntext">${esc(n.text)}</span>` : ''}
+      <span class="nwhere">${row ? `in ${esc(row.t.name)}` : 'between transects'}${
+        n.at.position ? '' : ' \u00b7 no position'}${n.at.edited ? ' \u00b7 time retyped' : ''}</span>`;
+    li.querySelector('.tgo').addEventListener('click', () => openNote(n, n));
+    ol.appendChild(li);
+  }
+}
+
+function deleteNote() {
+  if (!noteTarget) { $('#notesheet').close(); return; }
+  if (!confirm(`Delete the note at ${noteTarget.at.tc}?`)) return;
+  snapshot();
+  S.notes = S.notes.filter((n) => n !== noteTarget);
+  save(); renderAll();
+  $('#notesheet').close();
+  toast('Note deleted.');
+}
+
+/* ------------------------------------------------------------------ *
  *  Checks
  *
  *  These mirror Site.validate and Transect.validate in
@@ -1165,6 +1435,25 @@ function problems() {
     if (places.length > 1) {
       err(`${name} is used by more than one site (${places.join(', ')}). `
         + 'Imagery is filed by transect name alone, so give each one its own name.');
+    }
+  }
+
+  // A note saying the camera died, inside a transect whose pauses do not
+  // cover that moment, means the minute is still going to be filed as survey
+  // imagery. The operator may have meant that -- only they know whether the
+  // vehicle stayed on line -- so it is worth raising, not refusing.
+  for (const n of S.notes) {
+    const tag = tagById(n.tag);
+    if (!tag?.pause) continue;
+    const row = transectAt(n.at.tc);
+    if (!row) continue;
+    const v = parseHhmmss(n.at.tc);
+    const a = parseHhmmss(row.t.start?.tc);
+    if (v == null || a == null) continue;
+    const nv = v < a ? v + SECONDS_PER_DAY : v;
+    if (!pauseSpans(row.t).some(([x, y]) => nv >= x && nv <= y)) {
+      note(`${row.t.name}: the note at ${n.at.tc} says ${tag.label.toLowerCase()}, `
+        + 'but no pause covers that moment, so the minute will be filed as survey imagery.');
     }
   }
 
@@ -1254,6 +1543,18 @@ function buildPlan() {
         blueos: S.versions.blueos || null,
         cockpit: S.versions.cockpit || null,
       },
+      notes: S.notes.map((n) => ({
+        tc: n.at.tc,
+        tc25: n.at.tc25 ?? null,
+        epoch_ms: n.at.epoch_ms ?? null,
+        tag: n.tag || null,
+        text: n.text || '',
+        // Resolved here rather than stored, so retiming a transect afterwards
+        // cannot leave a note claiming to be inside one it no longer is.
+        in_transect: transectAt(n.at.tc)?.t.name ?? null,
+        position: n.at.position ?? null,
+        time_edited: n.at.edited ? true : null,
+      })),
       preflight: Object.fromEntries(PRE.map((t, i) => [t, !!S.pre[i]])),
       postflight: Object.fromEntries(POST.map((t, i) => [t, !!S.post[i]])),
       checks_at_write: problems().map((f) => `${f.level}: ${f.text}`),
@@ -1274,10 +1575,23 @@ function csvText() {
       t.start?.tc ?? '', t.end?.tc ?? '',
       (t.pauses || []).filter((p) => p.start?.tc && p.end?.tc)
         .map((p) => `${p.start.tc}-${p.end.tc}`).join('; '),
-      (t.notes || '').replace(/\s+/g, ' ').trim(),
+      noteColumn(t),
     ]);
   }
   return rows.map((r) => r.join('\t')).join('\n');
+}
+
+/** The note column for one transect: what was typed on its Edit screen, then
+ *  every timestamped note that falls inside it. The spreadsheet has one notes
+ *  column and no way to hold a time of its own, so each note carries its own. */
+function noteColumn(t) {
+  const bits = [(t.notes || '').replace(/\s+/g, ' ').trim()];
+  for (const n of S.notes) {
+    if (transectAt(n.at.tc)?.t !== t) continue;
+    const tag = tagById(n.tag);
+    bits.push(`${n.at.tc} ${[tag?.label, n.text].filter(Boolean).join(': ')}`);
+  }
+  return bits.filter(Boolean).join(' | ');
 }
 
 function renderExport() {
@@ -1466,6 +1780,14 @@ function bindFields() {
 
   $('#big').addEventListener('click', onBig);
   $('#btn-pause').addEventListener('click', onPause);
+  $('#btn-note').addEventListener('click', addNote);
+  $('#n-save').addEventListener('click', saveNote);
+  $('#n-delete').addEventListener('click', deleteNote);
+  $('#note-cancel').addEventListener('click', () => $('#notesheet').close());
+  // Wired once: the note dialog's markup is static, so wiring it on each open
+  // would stack a new listener on every note of the day.
+  wireTime('#n-time');
+  $('#n-time').addEventListener('change', paintNoteWhere);
   $('#btn-undo').addEventListener('click', undo);
   $('#btn-labs').addEventListener('click', () => window.open(LABS_URL, '_blank', 'noopener'));
   $('#btn-synced').addEventListener('click', () => {

@@ -46,7 +46,10 @@
           "start_tc": "10:08:30",
           "end_tc": "10:25:02",
           "pauses": [
-            { "start_tc": "10:14:11", "end_tc": "10:16:40" }
+            {
+              "start_tc": "10:14:11",
+              "end_tc": "10:16:40"
+            }
           ],
           "start_tc25": "10:08:30:11",
           "end_tc25": "10:25:02:21",
@@ -139,16 +142,88 @@
     "personnel": "example crew",
     "data_entry_lead": "example lead",
     "logged_on": "field phone 1",
-    "versions": { "ardusub": "4.5.1", "blueos": "1.4.0", "cockpit": "1.2.0" },
+    "versions": {
+      "ardusub": "4.5.1",
+      "blueos": "1.4.0",
+      "cockpit": "1.2.0"
+    },
+    "notes": [
+      {
+        "tc": "09:47:30",
+        "tc25": "09:47:30:11",
+        "epoch_ms": 1789750050440,
+        "tag": "observation",
+        "text": "Dense Pterygophora stand, bottom of the slope.",
+        "in_transect": "T1",
+        "position": {
+          "lat": 47.6252288,
+          "lon": -122.3765901,
+          "accuracy_m": 5.1,
+          "altitude_m": 2.2,
+          "fix_age_s": 0.9,
+          "source": "phone-gnss"
+        },
+        "time_edited": null
+      },
+      {
+        "tc": "10:03:14",
+        "tc25": "10:03:14:02",
+        "epoch_ms": 1789750994080,
+        "tag": "tether",
+        "text": "Tether tension while repositioning between transects.",
+        "in_transect": null,
+        "position": null,
+        "time_edited": null
+      },
+      {
+        "tc": "10:14:11",
+        "tc25": "10:14:11:07",
+        "epoch_ms": 1789751651280,
+        "tag": "disarm",
+        "text": "Cockpit disarmed.",
+        "in_transect": "T2",
+        "position": {
+          "lat": 47.6249604,
+          "lon": -122.3760118,
+          "accuracy_m": 6.4,
+          "altitude_m": 2.0,
+          "fix_age_s": 1.3,
+          "source": "phone-gnss"
+        },
+        "time_edited": null
+      },
+      {
+        "tc": "13:11:02",
+        "tc25": "13:11:02:00",
+        "epoch_ms": 1789762262000,
+        "tag": "visibility",
+        "text": "Visibility dropped to about 2 m for the rest of the pass.",
+        "in_transect": "T3",
+        "position": null,
+        "time_edited": true
+      }
+    ],
     "preflight": {
-      "Clean GoPros": true, "Sync GoPros": true, "TC25 open": true,
-      "Create flight folder": true, "Open software": true, "Point to flight folder": true,
-      "Clean the Pi": true, "Feed GPS to DVL": true, "Power DVL": true,
-      "Arm ROV": true, "Confirm monitoring": true, "Cameras recording": true
+      "Clean GoPros": true,
+      "Sync GoPros": true,
+      "TC25 open": true,
+      "Create flight folder": true,
+      "Open software": true,
+      "Point to flight folder": true,
+      "Clean the Pi": true,
+      "Feed GPS to DVL": true,
+      "Power DVL": true,
+      "Arm ROV": true,
+      "Confirm monitoring": true,
+      "Cameras recording": true
     },
     "postflight": {
-      "Turn off cameras": true, "Disarm ROV": true, "Stop monitoring": true,
-      "Close Cockpit": true, "Disable DVL": true, "Logs to flights folder": true,
+      "Turn off cameras": true,
+      "Disarm ROV": true,
+      "Stop monitoring": true,
+      "Close Cockpit": true,
+      "Disable DVL": true,
+      "Logs to flights folder": true,
       "Flight folder to SSD": true
     },
     "checks_at_write": []

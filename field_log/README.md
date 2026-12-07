@@ -46,6 +46,9 @@ collects — project, site, vehicle, personnel, software versions, target depth 
 altitude and speed and light, per-transect notes, the two gate checklists — can be
 collected at the same time and ride along in the same file.
 
+The same button that stamps a transect boundary can stamp anything else worth
+a timestamp, which is the one thing paper is worst at.
+
 ## The clock, which is the only part that really matters
 
 The app's accuracy is not a software problem. It is this chain:
@@ -145,11 +148,56 @@ software versions. Sync the cameras from the phone and tap **Cameras synced**.
   The same idea as the desktop program's pauses, and it writes the same
   structure.
 * **END T1**, which becomes **START T2**.
+* **+ Note** at any moment, whether or not a transect is running.
 
 The button is locked for 1.2 seconds after a press, with a sweep across the
 bottom so nothing looks broken. It changes meaning the instant it is tapped, so
 without the lock a double tap on a moving deck would open a transect and
 immediately close it.
+
+### Notes
+
+A note is a moment, not a paragraph. "The feed cut out" is only useful if it
+carries the second it happened: on the same TC-25 clock as the transect times,
+it lands at a frame in the footage and a row in the telemetry, and whoever is
+cutting the video a month later can go straight to it.
+
+So **+ Note** stamps the time the instant it is pressed and the typing happens
+afterwards, in a dialog that can stay open as long as it likes. Stamping when
+the note is *saved* would fold however long it took to find the words into the
+timestamp — which is the error this app exists to remove. There is a test for
+it.
+
+Eight tags cover what actually recurs, each with the reason it matters written
+under it:
+
+| Tag | | Tag | |
+|---|---|---|---|
+| Observation | worth coming back to | DVL lost bottom | altitude unreliable |
+| Camera cut out | not survey imagery | Tether | snag or tension |
+| ROV disarmed | not survey imagery | Visibility | conditions changed |
+| Off transect | not survey imagery | Other | write it below |
+
+Tapping a tag on a fresh note **saves and closes it** — two taps from the deck,
+no keyboard, because typing on a wet phone in a swell is the reason notes do not
+get written down. Free text is optional and can be added to any note afterwards.
+
+Notes belong to the day rather than to a transect, because the useful ones
+happen *between* transects: the ROV disarms on the way back up, something swims
+past while the vehicle is being repositioned. Which transect a note fell inside
+is worked out from its time when the file is written, so retiming a transect
+afterwards can never leave a note stranded against one it is no longer in.
+
+**Notes and pauses are the same observation twice.** The three tags marked *not
+survey imagery* are the three reasons `survey.py` gives for a pause existing at
+all — Cockpit disarmed, the video glitched, a minute spent getting the ROV back
+where it was. Tagging one of those during a transect offers, in the toast, to
+open a pause from that exact moment; take it or ignore it, since only the
+operator knows whether the vehicle stayed on line. If the offer is declined, the
+export screen says so: *"T2: the note at 10:14:11 says camera cut out, but no
+pause covers that moment, so the minute will be filed as survey imagery."* A
+note claiming the feed died and a transect still claiming the minute as surveyed
+is a contradiction nobody downstream can resolve.
 
 **Undo last** puts back the last press. Everything is saved the moment it
 changes, so a flat battery or a browser crash costs nothing. If the browser
@@ -170,7 +218,10 @@ sites rather than restarting, because imagery is filed by transect name alone.
 notes (things worth knowing). Then **Share**, which hands `surveys.json` to the
 iOS/Android share sheet, or **Download**, or **Copy the JSON** as a last resort.
 There is also a tab-separated row per transect for the team's flight-log
-spreadsheet.
+spreadsheet. Its note column carries what was typed on the transect's own Edit
+screen followed by every timestamped note that falls inside it, each with its
+time — the spreadsheet has one notes column and no way to hold a time of its
+own.
 
 ## What it writes
 
@@ -202,10 +253,16 @@ change, and nothing the operator collected is thrown away.
       "end_position": null,                   // no usable fix at the press
       "targets": {"depth_m": 12.0, "altitude_m": 0.8, "speed_ms": 0.25,
                   "light_pct": 60, "mode": "alt-hold"},
-      "notes": "..."
+      "notes": "..."                        // the paper log's notes row
     }]
   }],
   "field_log": {
+    "notes": [{                             // timestamped, day-level
+      "tc": "10:14:11", "tc25": "10:14:11:07",
+      "tag": "disarm", "text": "Cockpit disarmed.",
+      "in_transect": "T2",                  // resolved at write time
+      "position": {"lat": 47.6249604, "lon": -122.3760118, "accuracy_m": 6.4}
+    }],
     "clock": { "cameras_synced_at_tc": "08:55:20",
                "cameras_synced_from_this_device": true,
                "hours_since_sync": 4.76,
@@ -267,6 +324,12 @@ than in the field. It checks that:
   in review and would be wrong;
 * the app never claims to correct the logged times;
 * its two checklists are the printed field log's two checklists, item for item;
+* every note tag in the example is one the app offers;
+* each note's `in_transect` is where `survey.py` independently puts it, so the
+  two cannot drift;
+* a note tagged *not survey imagery* inside a transect sits inside one of that
+  transect's pauses;
+* `addNote` takes the instant before it opens the dialog;
 * every file the app serves is in the service worker's offline shell;
 * and nothing is loaded from a CDN.
 

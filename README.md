@@ -28,7 +28,7 @@ Our goal is to create an **open-source reference** that allows other research gr
 | [`distance_calibration/`](distance_calibration/) | Distance sources checked against 100 m transect tapes: the passes, the script and per-pass results behind the meter-mark calibration factors | Positioning results; Supp. Section S4 |
 | [`survey_log/`](survey_log/) | Flight log of every ROV survey transect (2022–2026) and a script that reproduces the survey totals | Methods; Supp. Section S1 |
 | [`field_checklist/`](field_checklist/) | One-page printable field log (LaTeX source and PDF) | Fig. S1 |
-| [`field_log/`](field_log/) | The same field log as a phone app: transect start and end times stamped on the GoPro Labs TC-25 clock, with position and the flight's metadata, written out as `surveys.json` | — |
+| [`field_log/`](field_log/) | The same field log as a phone app: transect start and end times stamped on the GoPro Labs TC-25 clock, with position, timestamped notes and the flight's metadata, written out as `surveys.json` | — |
 | [`sort_by_meter_mark/`](sort_by_meter_mark/) | Example output of `optimize_path.py` and meter-mark photo sorting for three transects | — |
 | [`images/`](images/) | Images used in this README | — |
 
@@ -141,10 +141,12 @@ Turns a day's raw imagery into sorted, developed and telemetry-annotated product
 
 The day-of record, on a phone on deck. Transect start and end times are stamped
 at the press of a button on the same TC-25 clock the GoPro Labs page shows, with
-the phone's GPS position and everything the printed field log collects, and the
-day is written out as the `surveys.json` the two programs above already read —
-no slate, and nothing retyped afterwards. An offline web app: open it once with
-signal, add it to the home screen, and it runs in airplane mode. See
+the phone's GPS position and everything the printed field log collects. Notes are
+stamped the same way, so "the feed cut out" carries the second it happened and
+lands at a frame in the footage. The day is written out as the `surveys.json` the
+two programs above already read — no slate, and nothing retyped afterwards. An
+offline web app: open it once with signal, add it to the home screen, and it
+runs in airplane mode. See
 [`field_log/README.md`](field_log/README.md), which explains the clock chain it
 depends on. **First version; not yet flown — carry the paper log too.**
 
