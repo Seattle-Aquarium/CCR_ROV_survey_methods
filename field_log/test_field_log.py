@@ -10,8 +10,10 @@ would hurt, is the contract between the app and everything downstream of it:
   the whole reason they can live in the same file;
 * the name it writes is the name the flight folder has to hold;
 * its TC-25 is the desktop program's TC-25, frame for frame;
-* and its checklists are the printed field log's checklists, so the paper
-  and the phone cannot quietly diverge.
+* its checklists are the printed field log's checklists, so the paper and
+  the phone cannot quietly diverge;
+* and the anchor position it records reads the same in decimal degrees and in
+  the degrees and minutes a chartplotter shows.
 
 Run it with pytest, or on its own:
 
@@ -124,6 +126,98 @@ def test_transect_names_are_unique_across_the_day():
     names = [t.name for s in SurveyPlan.load(EXAMPLE).sites for t in s.transects]
     assert names == ["T1", "T2", "T3"]
     assert len(set(names)) == len(names)
+
+
+# ------------------------------------------------------------ the anchor
+
+
+def degrees_decimal_minutes(lat: float, lon: float) -> str:
+    """The app's fmtDM, transcribed, so the two can be compared.
+
+    Degrees and decimal minutes is what a chartplotter shows and what gets
+    read aloud on a boat, so it is the form that has to be right. Written out
+    here rather than imported because the app's copy is JavaScript.
+    """
+    def one(v: float, pos: str, neg: str) -> str:
+        hemisphere = neg if v < 0 else pos
+        a = abs(v)
+        d = int(a)
+        m = (a - d) * 60
+        return f"{d}° {f'{m:.3f}'.rjust(6, '0')}′ {hemisphere}"
+
+    return f"{one(lat, 'N', 'S')}, {one(lon, 'E', 'W')}"
+
+
+def example_anchors() -> list[dict]:
+    raw = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    return [s["anchor"] for s in raw["sites"]]
+
+
+def test_an_anchor_does_not_disturb_the_plan():
+    """The anchor is extra too.
+
+    ``Site`` is built from name, project and date; anything else on the site
+    is ignored. So the vessel's position for the day rides in the same file
+    as the transect times.
+    """
+    assert len(example_anchors()) == 2
+    assert SurveyPlan.load(EXAMPLE).validate() == []
+
+
+def test_the_degrees_and_minutes_agree_with_the_decimal_degrees():
+    """The two forms in the file are one position written twice.
+
+    They are both written by the app, from the same number, and the one a
+    person reads off the page is the minutes. If the conversion were wrong,
+    the file would disagree with itself and the wrong one would be believed.
+    """
+    for a in example_anchors():
+        assert a["dm"] == degrees_decimal_minutes(a["lat"], a["lon"]), a
+
+
+def test_minutes_are_zero_padded():
+    """Single-digit minutes get a leading zero.
+
+    A plotter writes 47 05.120 N, never 47 5.120 N, and a log that drops the
+    zero is a log somebody has to squint at.
+    """
+    assert degrees_decimal_minutes(47.0853, -122.0853).startswith(
+        "47° 05.118′ N")
+
+
+def test_an_anchor_says_where_it_came_from():
+    """Typed and measured positions are not the same evidence.
+
+    One came off the phone's GNSS with an accuracy figure; the other was read
+    off the vessel's plotter and copied by hand. Which is which has to survive
+    into the file, because only one of them can be checked afterwards.
+    """
+    sources = {a["source"] for a in example_anchors()}
+    assert sources == {"typed", "phone-gnss"}
+    for a in example_anchors():
+        if a["source"] == "phone-gnss":
+            assert a["accuracy_m"] is not None, "a measured fix should carry its accuracy"
+
+
+def test_the_map_is_drawn_from_positions_alone():
+    """No tiles, from anywhere.
+
+    A basemap would need the network the surveys do not have, and fetching
+    one would tell whoever served it where the boat is. The map draws the
+    app's own fixes and says so underneath; this guards against a tile layer
+    being added without that being thought about again.
+    """
+    src = app_source()
+    for giveaway in ("tile.openstreetmap", "{z}/{x}/{y}", "mapbox", "leaflet",
+                     "maptiler", "arcgisonline", "cartocdn", "google.com/maps"):
+        assert giveaway not in src.lower(), f"{giveaway!r} suggests a basemap crept in"
+
+    # Nothing is fetched from another origin either, at load or at runtime.
+    # The one fetch the app makes is the clock check, against its own files.
+    fetched = re.findall(r"fetch\(\s*[`'\"]([^`'\"]*)", src)
+    for url in fetched:
+        assert url.startswith("./"), f"fetch({url!r}) leaves this origin"
+    assert "there is no coastline on this" in src
 
 
 # ---------------------------------------------------------------- notes

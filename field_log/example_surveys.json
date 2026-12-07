@@ -5,6 +5,15 @@
       "name": "Centennial Park - Sirens of Spring monument",
       "project": "Port of Seattle",
       "date": "2026-09-18",
+      "anchor": {
+        "lat": 47.6254333,
+        "lon": -122.3762167,
+        "accuracy_m": null,
+        "dm": "47\u00b0 37.526\u2032 N, 122\u00b0 22.573\u2032 W",
+        "source": "typed",
+        "tc": "09:28:04",
+        "epoch_ms": 1789748884000
+      },
       "transects": [
         {
           "name": "T1",
@@ -80,6 +89,15 @@
       "name": "Elliott Bay Marina - pocket beach",
       "project": "Port of Seattle",
       "date": "2026-09-18",
+      "anchor": {
+        "lat": 47.628744,
+        "lon": -122.398557,
+        "accuracy_m": 7.2,
+        "dm": "47\u00b0 37.725\u2032 N, 122\u00b0 23.913\u2032 W",
+        "source": "phone-gnss",
+        "tc": "12:45:10",
+        "epoch_ms": 1789760710000
+      },
       "transects": [
         {
           "name": "T3",

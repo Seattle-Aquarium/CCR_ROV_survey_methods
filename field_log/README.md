@@ -71,7 +71,7 @@ So the app does not try to be clever:
   [`rov_flight_ops/rov_flight_ops/tc25.py`](../rov_flight_ops/rov_flight_ops/tc25.py)** —
   local time, `HH:MM:SS:FF`, `FF = trunc(ms × 25 / 1000)`, truncated and not
   rounded. A test walks every millisecond of a second against that module.
-* **It asks that the cameras be synced from this same phone.** The Flight view
+* **It asks that the cameras be synced from this same phone.** The Setup view
   has a button that opens the Labs page, and a **Cameras synced** button that
   records when it happened. One clock in the chain, by construction.
 * **It never corrects the logged times.** The clock check, when there is
@@ -130,12 +130,50 @@ To try it without Pages, serve the repository root over HTTPS, or over plain
 HTTP on `localhost` — browsers treat `localhost` as secure, so geolocation and
 the service worker both work there, which is how it was developed.
 
-## On deck
+## The four views
 
-**Flight** first, at the start of the day: date, project, site, vehicle, crew,
-software versions. Sync the cameras from the phone and tap **Cameras synced**.
+**Setup**, **Transects**, **Sites**, **Export** — roughly the order a day goes in.
 
-**Deck** for the rest of it. One button:
+### Setup
+
+Once the anchor is set and before the ROV goes in: date, project, site, the
+anchor position, vehicle, vessel, crew, software versions. Sync the cameras from
+the phone and tap **Cameras synced**.
+
+#### The anchor
+
+Where the vessel is sitting is the site's position for the day, so it is taken
+here rather than guessed from a transect later. **Anchor here** takes the
+phone's own fix; it refuses one more than a minute old rather than recording a
+position from before the vessel moved.
+
+Two ways in, because both happen. A phone in a wheelhouse, under a flybridge,
+or cold-started with no assistance data because there is no signal at Neah Bay
+can sit there with no fix while the vessel's plotter has had one for an hour.
+So the position can also be **typed**, in whatever the plotter shows:
+
+| Typed | Read as |
+|---|---|
+| `47 37.526 N 122 22.573 W` | degrees and decimal minutes — what a plotter shows |
+| `47° 37.526′ N, 122° 22.573′ W` | the same, with symbols |
+| `47.625433, -122.376217` | decimal degrees |
+| `47 37 31.6 N 122 22 34.4 W` | degrees, minutes, seconds |
+
+Both forms are then shown, because the minutes are what gets read aloud and the
+decimal degrees are what goes downstream. A latitude past 90° is refused — that
+is longitude typed first. Minutes of 60 or more are refused. And a position
+typed with **no N/S/E/W** is reported back in full, because `122 22.573` without
+the `W` is a longitude in China and the parser will not guess which you meant.
+
+Each anchor is remembered on the phone against its site name, so the next visit
+says **"32 m from where this site was anchored on 2026-06-04."** There is no
+gazetteer of these sites anywhere to check against, so the app builds one out of
+its own use — and for the question actually being asked at the anchor, that
+answer is worth more than a chart would be.
+
+### Transects
+
+One button:
 
 * **START T1** at the transect's first frame. The time is stamped the instant
   the button is pressed and never waits on the GPS — a fix that takes two
@@ -210,10 +248,31 @@ target depth / altitude / speed / light / mode, write a note, or delete it. A
 retyped time keeps the position and the epoch from the original press and is
 flagged `times_edited`.
 
-**Sites** adds a second site to the day. Transect numbering carries on across
-sites rather than restarting, because imagery is filed by transect name alone.
+### Sites
 
-**Export** lists what is wrong before it lists what to do about it — errors
+The day's sites, with a map of them, and **Add another site**. Transect
+numbering carries on across sites rather than restarting, because imagery is
+filed by transect name alone.
+
+### The maps
+
+**There is no basemap, and that is deliberate.** One would need the network the
+surveys do not have, and tiles fetched from somewhere else would also be telling
+that somewhere else where the boat is. So the maps draw only what the app knows:
+the fixes, their accuracy rings, a metric grid, a scale bar and north. Each says
+underneath that there is no coastline on it, and a test guards against a tile
+layer arriving without that being thought about again.
+
+That is enough for what they are for. The question at the anchor is *is this the
+position I think it is*, and it is answered by the distance to where this site
+was anchored last time — drawn as hollow rings beside today's filled one. The
+question on the Sites page is *where did the day go*, and a scaled plot of the
+sites and transect starts, with the distances between them written underneath,
+answers it.
+
+### Export
+
+Lists what is wrong before it lists what to do about it — errors
 (things `survey.py` will refuse, or that would file imagery wrongly) above
 notes (things worth knowing). Then **Share**, which hands `surveys.json` to the
 iOS/Android share sheet, or **Download**, or **Copy the JSON** as a last resort.
@@ -254,7 +313,12 @@ change, and nothing the operator collected is thrown away.
       "targets": {"depth_m": 12.0, "altitude_m": 0.8, "speed_ms": 0.25,
                   "light_pct": 60, "mode": "alt-hold"},
       "notes": "..."                        // the paper log's notes row
-    }]
+    }],
+    "anchor": {                             // the vessel's position for the day
+      "lat": 47.6254333, "lon": -122.3762167, "accuracy_m": null,
+      "dm": "47° 37.526′ N, 122° 22.573′ W",
+      "source": "typed", "tc": "09:28:04"
+    }
   }],
   "field_log": {
     "notes": [{                             // timestamped, day-level
@@ -330,6 +394,12 @@ than in the field. It checks that:
 * a note tagged *not survey imagery* inside a transect sits inside one of that
   transect's pauses;
 * `addNote` takes the instant before it opens the dialog;
+* an anchor does not disturb the plan, and its degrees-and-minutes string is
+  the same position as its decimal degrees, zero-padded as a plotter writes it;
+* an anchor records whether it was measured or typed, and a measured one
+  carries its accuracy;
+* no tile source or mapping library is referenced, and every `fetch` stays on
+  this origin;
 * every file the app serves is in the service worker's offline shell;
 * and nothing is loaded from a CDN.
 
