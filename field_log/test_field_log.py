@@ -53,11 +53,20 @@ def app_source() -> str:
 # ---------------------------------------------------------------- the file
 
 
+def example_plan() -> dict:
+    """The fixture as the app wrote it, extra keys and all.
+
+    SurveyPlan drops everything it does not use, so the ids, the site codes
+    and the pause reasons are only visible in the raw file.
+    """
+    return json.loads(EXAMPLE.read_text(encoding="utf-8"))
+
+
 def test_example_opens_as_a_plan():
     plan = SurveyPlan.load(EXAMPLE)
     assert [s.name for s in plan.sites] == [
-        "Centennial Park - Sirens of Spring monument",
-        "Elliott Bay Marina - pocket beach",
+        "Centennial Park",
+        "Elliott Bay Marina breakwater",
     ]
     assert plan.timezone == "America/Los_Angeles"
 
@@ -120,12 +129,18 @@ def test_transect_names_are_unique_across_the_day():
     """Two sites in a day must not both produce a T1.
 
     Imagery is filed by transect name alone, so a repeat silently merges two
-    transects into one folder. The app numbers across sites to avoid it; the
-    example exercises that, and survey.py enforces it.
+    transects into one folder, and survey.py refuses the day outright. The
+    numbers now restart at each site, which is how the programme writes them
+    -- so it is the site code, and only the site code, keeping CNL_T1 apart
+    from EBM_T1.
     """
     names = [t.name for s in SurveyPlan.load(EXAMPLE).sites for t in s.transects]
-    assert names == ["T1", "T2", "T3"]
+    assert names == ["CNL_T1", "CNL_T2", "EBM_T1"]
     assert len(set(names)) == len(names)
+
+    # strip the codes off and the day collapses: that is what they are for
+    bare = [n.split("_", 1)[1] for n in names]
+    assert len(set(bare)) < len(bare)
 
 
 # ------------------------------------------------------------ the anchor
@@ -666,6 +681,185 @@ def test_a_time_is_never_cut_off_on_a_phone():
         pair = block[:block.index("</div>")] if "</div>" in block else block
         if "timeField(" in pair:
             assert "times" in m.group(1),                 f'a grid of time fields is missing the "times" class: {m.group(1)!r}'
+
+
+# ------------------------------------------------------- site and transect ids
+
+
+def test_transect_numbers_restart_at_each_site():
+    """What the site code is for.
+
+    The programme writes CNL_T1 for Centennial Park transect 1 and starts
+    again at T1 at the next site. Without the code that is a duplicate name
+    and survey.py refuses the day -- which is why the numbering used to run
+    straight through, and why the ids did not match the ones the analysis
+    side uses.
+    """
+    plan = example_plan()
+    seen = []
+    for site in plan["sites"]:
+        numbers = [t["transect_number"] for t in site["transects"]]
+        assert numbers == list(range(1, len(numbers) + 1)), \
+            f"{site['name']} numbers {numbers}, not 1..n"
+        seen.append(site["site_code"])
+    assert len(set(seen)) == len(seen), "two sites share a code; their ids would collide"
+
+
+def test_the_ids_parse_the_way_kelpquest_parses_them():
+    r"""KelpQuest reads the id, not our intentions about it.
+
+    `telemetry.py` takes the site code off the front with
+    ``transect_id.split("_")[0]`` and the number off the back with
+    ``_T(\d+)$``. An id this app writes has to survive both, or the site
+    silently becomes whatever the first underscore-separated word happens
+    to be.
+    """
+    tail = re.compile(r"_T(\d+)$", re.IGNORECASE)
+    for site in example_plan()["sites"]:
+        for t in site["transects"]:
+            tid = t["transect_id"]
+            assert tid == t["name"], "the id and the name must not drift apart"
+            m = tail.search(tid)
+            assert m, f"{tid!r} has no _T<n> tail; KelpQuest reads no number from it"
+            assert int(m.group(1)) == t["transect_number"]
+            assert tid.split("_")[0] == t["site_code"] == site["site_code"], \
+                f"{tid!r} would be filed under site {tid.split('_')[0]!r}"
+
+
+def test_a_site_with_no_code_keeps_numbering_across_the_day():
+    """The fallback has to stay, and has to stay the safe one.
+
+    Numbers may only restart when something else keeps them apart. With no
+    code there is nothing, and two sites both holding a T1 is the one thing
+    survey.py rejects outright -- it rejects it because that day happened.
+    """
+    body = block_after(app_source(), "function nextName() {")
+    assert "if (code) {" in body, "nextName no longer branches on the site code"
+    coded, fallback = body.split("if (code) {", 1)[1].split('\n  }\n', 1)
+
+    assert "s.transects" in coded, "the coded branch should count within this site"
+    assert "return transectId(code," in coded, \
+        "a coded site must get a code-prefixed id, or nothing keeps the sites apart"
+
+    assert "allTransects()" in fallback, "the fallback must still count across the day"
+    assert "transectId(code" not in fallback, "the fallback has no code to use"
+
+
+def test_the_roster_invents_no_site_codes():
+    """A guessed code is worse than a blank one.
+
+    It travels into the telemetry and into the image classification, and
+    nothing downstream questions it. Only codes with evidence behind them
+    belong in the shipped roster: CNL appears in KelpQuest's own ids
+    (CNL_S24_T3) and the user named it. Everything else is typed once on
+    the phone by somebody who knows.
+    """
+    src = app_source()
+    roster = src.split("const SITE_ROSTER = ", 1)[1].split("`", 2)[1]
+    rows = [r.split("|") for r in roster.strip().splitlines()]
+    assert len(rows) > 20, "the roster lost its sites"
+    assert all(len(r) == 3 for r in rows), "every row is region|name|code"
+
+    filled = {r[1]: r[2] for r in rows if r[2]}
+    assert filled == {"Centennial Park": "CNL"}, \
+        f"only evidenced codes may ship; found {filled}"
+
+    names = [r[1] for r in rows]
+    assert len(set(names)) == len(names), "a site is on the roster twice"
+
+
+def test_the_roster_sites_are_ones_that_were_really_visited():
+    """The roster comes from the flight log, not from imagination."""
+    log = HERE.parent / "survey_log" / "ROV_survey_flights.csv"
+    if not log.exists():                       # not every checkout has it
+        return
+    import csv
+    with log.open(encoding="utf-8-sig") as fh:
+        flown = {(r["location"] or "").strip() for r in csv.DictReader(fh)}
+    src = app_source()
+    roster = src.split("const SITE_ROSTER = ", 1)[1].split("`", 2)[1]
+    for row in roster.strip().splitlines():
+        name = row.split("|")[1]
+        assert name in flown, f"{name!r} is on the roster but in no flight record"
+
+
+# -------------------------------------------------------- a pause says why
+
+
+def test_a_pause_carries_its_own_reason():
+    """The half of a pause that used to go missing.
+
+    A pause is a hole in the imagery. Whether it was a disarm, a dead
+    camera, a tether snag or the vehicle off line is not recoverable from
+    the file afterwards, and those are not the same thing to anyone reading
+    the data later. The reason rides on the pause itself rather than only
+    in the notes, so nothing downstream has to re-join notes to pauses by
+    time -- the join everybody gets wrong.
+    """
+    found = 0
+    for site in example_plan()["sites"]:
+        for t in site["transects"]:
+            for i, pause in enumerate(t["pauses"], start=1):
+                assert "reason" in pause, f"{t['name']} pause {i} carries no reason field"
+                assert pause["reason"], f"{t['name']} pause {i} does not say why"
+                found += 1
+    assert found, "the fixture has no pause to check"
+
+
+def test_pressing_pause_asks_why():
+    """And asks *after* stamping, never before.
+
+    The pause time is the thing that must not wait on anybody finding
+    words, so onPause stamps and saves first and opens the note second.
+    Cancelling the note leaves the pause standing.
+    """
+    body = block_after(app_source(), "function onPause() {")
+    assert "openNote(" in body, "pausing no longer asks why"
+    assert body.index("stamp(now)") < body.index("openNote("), \
+        "the pause must be stamped before the sheet opens"
+
+    # Measure from the push, not from the top. The resume branch above it has
+    # its own stamp and its own save, and either would satisfy a whole-function
+    # ordering check while the pause branch below did neither.
+    after = body.split("r.pauses.push(", 1)[1]
+    assert "openNote(" in after, "the sheet must open after the pause is pushed"
+    lead = after.split("openNote(", 1)[0]
+    assert "save();" in lead, "a cancelled note must still leave the pause saved"
+    assert "if (" not in lead, \
+        "asking why must not be conditional -- a pause with no reason is the bug"
+
+
+def written_keys(opener: str, indent: int) -> set:
+    """The keys buildPlan emits inside one of its object literals."""
+    plan = block_after(app_source(), "function buildPlan() {")
+    pattern = "^" + " " * indent + r"(\w+):"
+    return set(re.findall(pattern, block_after(plan, opener), re.M))
+
+
+def test_the_pause_reason_reaches_the_file():
+    """buildPlan must carry it, or the whole thing stops at the phone."""
+    emitted = written_keys(".map((p) => ({", 12)
+    assert "reason" in emitted, f"pauses are written as {sorted(emitted)}, no reason"
+
+    for site in example_plan()["sites"]:
+        for t in site["transects"]:
+            for i, pause in enumerate(t["pauses"], start=1):
+                missing = emitted - set(pause)
+                assert not missing, \
+                    f"{t['name']} pause {i} lacks {sorted(missing)}, which the app writes"
+
+
+def test_the_fixture_writes_the_keys_the_app_writes():
+    """Stops the example drifting away from the real output.
+
+    Every other test here reads the fixture. If the app gains a key the
+    fixture never does, those tests go on passing while checking a shape
+    nothing produces any more.
+    """
+    emitted = written_keys("transects: s.transects.map((t) => ({", 8)
+    got = set(example_plan()["sites"][0]["transects"][0])
+    missing = emitted - got
+    assert not missing, f"the fixture is missing keys the app writes: {sorted(missing)}"
 
 
 if __name__ == "__main__":

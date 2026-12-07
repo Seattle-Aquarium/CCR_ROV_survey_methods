@@ -222,6 +222,32 @@ one way out. Free text stays optional — a tag on its own is a whole note, whic
 matters because typing on a wet phone in a swell is the reason notes do not get
 written down at all.
 
+### Pauses say why
+
+Tapping **Pause** stamps the pause and then asks why, in the same sheet the
+`+ Note` button uses. The time is taken and saved first, so the sheet can be
+cancelled, dawdled over or never saved and the pause still stands — the same
+rule the transect times run on.
+
+The reason is written onto the pause itself as well as into the notes:
+
+```json
+"pauses": [{"start_tc": "10:14:11", "end_tc": "10:16:40",
+            "reason": "ROV disarmed — Cockpit disarmed.",
+            "note_id": "n1789751651280"}]
+```
+
+A pause is a hole in the imagery. Whether it was a disarm, a dead camera, a
+tether snag or the vehicle off line is not recoverable from the file
+afterwards, and those are not the same thing to whoever reads the data later.
+Putting the reason on the pause means nothing downstream has to re-join notes
+to pauses by timestamp, which is the join everybody gets wrong. It works from
+the other side too: a note tagged *ROV disarmed* still offers to pause from
+that moment, and the pause it makes carries that note as its reason.
+
+A pause with no reason is flagged on the Export screen, and can be filled in
+later from the transect's own Edit sheet.
+
 Notes belong to the day rather than to a transect, because the useful ones
 happen *between* transects: the ROV disarms on the way back up, something swims
 past while the vehicle is being repositioned. Which transect a note fell inside
@@ -243,6 +269,36 @@ is a contradiction nobody downstream can resolve.
 changes, so a flat battery or a browser crash costs nothing. If the browser
 refuses to let the app store anything — Safari private browsing does — it says
 so at startup and keeps the day in memory instead.
+
+### Site codes and transect ids
+
+Project and site are pickers, not free text boxes. The roster comes from
+`survey_log/ROV_survey_flights.csv` — 325 flights, so these are the names that
+have really been used. That log holds "Centennial Park", "Centennial Park -
+Sirens of Spring monument" and "Centennial Park - Pocket Beach" as three
+separate sites, and its transect column holds `1`, `T1`, `deep 1`, `shallow 1`,
+`NA` and `error`. Anything off the roster is still one tap away.
+
+Each site carries a code, and the transect id is `CODE_T<n>` — `CNL_T1`.
+**The numbers restart at each site**, which is how the programme writes them;
+the code is the only thing keeping `CNL_T1` apart from the next site's `T1`.
+With no code the numbering has to run across the whole day instead, because
+survey.py rejects a day where two sites both hold a `T1`.
+
+That id is what the analysis side reads. KelpQuest takes the site code off the
+front of it (`transect_id.split("_")[0]`) and the number off the back
+(`_T(\d+)$`), so `CNL_T1` and `CNL_S24_T1` both parse and a season can live in
+the code field if you want one. The `_T<n>` tail is always appended rather than
+typed, for the reason KelpQuest gives on its own copy of the field: the number
+is added for you so transect 6 cannot be uploaded as transect 1 because
+somebody edited half the id.
+
+**Only codes with evidence behind them ship in the roster.** Centennial Park is
+`CNL` because KelpQuest's own ids read `CNL_S24_T3`. Every other site is blank
+on purpose — a guessed code travels into the telemetry and into the image
+classification and nothing downstream will ever question it. Type one once on
+the phone and it is remembered for that site. The Export screen says which
+sites still have none.
 
 **Edit** on any row opens the transect: retype a time (six digits, the colons
 are added for you, the same as the desktop program's boxes), add pauses, fill in

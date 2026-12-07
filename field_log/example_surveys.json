@@ -2,21 +2,25 @@
   "timezone": "America/Los_Angeles",
   "sites": [
     {
-      "name": "Centennial Park - Sirens of Spring monument",
+      "name": "Centennial Park",
       "project": "Port of Seattle",
       "date": "2026-09-18",
+      "site_code": "CNL",
       "anchor": {
         "lat": 47.6254333,
         "lon": -122.3762167,
         "accuracy_m": null,
-        "dm": "47\u00b0 37.526\u2032 N, 122\u00b0 22.573\u2032 W",
+        "dm": "47° 37.526′ N, 122° 22.573′ W",
         "source": "typed",
         "tc": "09:28:04",
         "epoch_ms": 1789748884000
       },
       "transects": [
         {
-          "name": "T1",
+          "name": "CNL_T1",
+          "transect_id": "CNL_T1",
+          "site_code": "CNL",
+          "transect_number": 1,
           "start_tc": "09:41:12",
           "end_tc": "09:56:48",
           "pauses": [],
@@ -51,13 +55,18 @@
           "notes": ""
         },
         {
-          "name": "T2",
+          "name": "CNL_T2",
+          "transect_id": "CNL_T2",
+          "site_code": "CNL",
+          "transect_number": 2,
           "start_tc": "10:08:30",
           "end_tc": "10:25:02",
           "pauses": [
             {
               "start_tc": "10:14:11",
-              "end_tc": "10:16:40"
+              "end_tc": "10:16:40",
+              "reason": "ROV disarmed — Cockpit disarmed.",
+              "note_id": "n1789751651280"
             }
           ],
           "start_tc25": "10:08:30:11",
@@ -86,21 +95,25 @@
       ]
     },
     {
-      "name": "Elliott Bay Marina - pocket beach",
+      "name": "Elliott Bay Marina breakwater",
       "project": "Port of Seattle",
       "date": "2026-09-18",
+      "site_code": "EBM",
       "anchor": {
         "lat": 47.628744,
         "lon": -122.398557,
         "accuracy_m": 7.2,
-        "dm": "47\u00b0 37.725\u2032 N, 122\u00b0 23.913\u2032 W",
+        "dm": "47° 37.725′ N, 122° 23.913′ W",
         "source": "phone-gnss",
         "tc": "12:45:10",
         "epoch_ms": 1789760710000
       },
       "transects": [
         {
-          "name": "T3",
+          "name": "EBM_T1",
+          "transect_id": "EBM_T1",
+          "site_code": "EBM",
+          "transect_number": 1,
           "start_tc": "13:02:55",
           "end_tc": "13:19:31",
           "pauses": [],
@@ -140,7 +153,7 @@
   ],
   "field_log": {
     "example": true,
-    "example_note": "A made-up day, kept as the fixture field_log/test_field_log.py checks against survey.py. Not a record of any flight.",
+    "example_note": "A made-up day, kept as the fixture field_log/test_field_log.py checks against survey.py. Not a record of any flight. The two site codes are real ones (CNL, EBM); the transect numbers restart at each site, which is what the codes are for.",
     "app": "CCR ROV field log",
     "app_version": "0.1.0",
     "written_at_utc": "2026-09-18T20:41:06.330Z",
@@ -172,7 +185,7 @@
         "epoch_ms": 1789750050440,
         "tag": "observation",
         "text": "Dense Pterygophora stand, bottom of the slope.",
-        "in_transect": "T1",
+        "in_transect": "CNL_T1",
         "position": {
           "lat": 47.6252288,
           "lon": -122.3765901,
@@ -181,7 +194,8 @@
           "fix_age_s": 0.9,
           "source": "phone-gnss"
         },
-        "time_edited": null
+        "time_edited": null,
+        "id": "n1789750050440"
       },
       {
         "tc": "10:03:14",
@@ -191,7 +205,8 @@
         "text": "Tether tension while repositioning between transects.",
         "in_transect": null,
         "position": null,
-        "time_edited": null
+        "time_edited": null,
+        "id": "n1789750994080"
       },
       {
         "tc": "10:14:11",
@@ -199,7 +214,7 @@
         "epoch_ms": 1789751651280,
         "tag": "disarm",
         "text": "Cockpit disarmed.",
-        "in_transect": "T2",
+        "in_transect": "CNL_T2",
         "position": {
           "lat": 47.6249604,
           "lon": -122.3760118,
@@ -208,7 +223,9 @@
           "fix_age_s": 1.3,
           "source": "phone-gnss"
         },
-        "time_edited": null
+        "time_edited": null,
+        "id": "n1789751651280",
+        "pause_id": "p1789751651280"
       },
       {
         "tc": "13:11:02",
@@ -216,9 +233,10 @@
         "epoch_ms": 1789762262000,
         "tag": "visibility",
         "text": "Visibility dropped to about 2 m for the rest of the pass.",
-        "in_transect": "T3",
+        "in_transect": "EBM_T1",
         "position": null,
-        "time_edited": true
+        "time_edited": true,
+        "id": "n1789762262000"
       }
     ],
     "preflight": {

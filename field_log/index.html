@@ -224,6 +224,8 @@ canvas.map.tall { height: 260px; }
    these are read at arm's length on a wet deck. */
 @media (max-width: 520px) { .grid2.times { grid-template-columns: 1fr; } }
 .pause { border: 1.5px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+#idpreview { font-size: 20px; font-weight: 800; color: var(--action);
+             min-height: var(--tap); display: flex; align-items: center; }
 
 /* ---- export ------------------------------------------------------ */
 .issues { margin: 10px 0 0; padding: 0; list-style: none; }
@@ -329,18 +331,28 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     <h2>Day and site</h2>
     <label for="f-date">Date</label>
     <input type="date" id="f-date">
+    <label for="f-project">Project</label>
+    <select id="f-project"></select>
+    <input id="f-project-other" autocapitalize="words" autocomplete="off"
+           placeholder="Project name" style="display:none;margin-top:8px">
+
+    <label for="f-site">Site</label>
+    <select id="f-site"></select>
+    <input id="f-site-other" autocapitalize="words" autocomplete="off"
+           placeholder="Site name" style="display:none;margin-top:8px">
+
     <div class="grid2">
       <div>
-        <label for="f-project">Project</label>
-        <input id="f-project" list="l-project" autocapitalize="words" placeholder="Port of Seattle">
-        <datalist id="l-project"></datalist>
+        <label for="f-code">Site code</label>
+        <input id="f-code" class="mono" autocapitalize="characters" autocomplete="off"
+               maxlength="12" placeholder="CNL">
       </div>
       <div>
-        <label for="f-site">Site</label>
-        <input id="f-site" list="l-site" autocapitalize="words" placeholder="Site name">
-        <datalist id="l-site"></datalist>
+        <label>Transects here</label>
+        <div id="idpreview" class="mono"></div>
       </div>
     </div>
+    <p class="hint" id="codehint"></p>
 
     <h2>Anchor</h2>
     <p class="hint">
@@ -669,7 +681,7 @@ function blankDay() {
     synced_at: null,
     clock_check: null,
     pre: {}, post: {},
-    sites: [{ name: '', anchor: null, transects: [] }],
+    sites: [{ name: '', code: '', anchor: null, transects: [] }],
     notes: [],
     active: 0,
     running: null,
@@ -717,6 +729,7 @@ function normalise(d) {
   if (!d.sites.length) d.sites = blank.sites;
   d.sites.forEach((site_) => {
     if (typeof site_.name !== 'string') site_.name = '';
+    if (typeof site_.code !== 'string') site_.code = '';
     // A half-written anchor would throw inside the map renderer, which is the
     // one place on this page that cannot fail quietly.
     const a = site_.anchor;
@@ -761,16 +774,173 @@ const site = () => S.sites[S.active] || S.sites[0];
 const allTransects = () => S.sites.flatMap((s, si) => s.transects.map((t, ti) => ({ t, si, ti })));
 const runningT = () => (S.running ? (S.sites[S.running.si]?.transects[S.running.ti] ?? null) : null);
 
-/** The next transect name. Numbering runs across sites, not within one:
- *  imagery is filed by transect name alone, so two sites on the same day
- *  must never both produce a T1. */
+/** The next transect id.
+ *
+ *  With a site code the numbers restart at each site -- CNL_T1, CNL_T2,
+ *  then MAG_T1 at the next one -- which is how the programme writes them
+ *  and how KelpQuest reads them back.
+ *
+ *  Without one they cannot restart. Imagery is filed by transect name
+ *  alone, and survey.py rejects a day where two sites both hold a T1
+ *  (it does so because that day really happened). So a site with no code
+ *  keeps numbering across the whole day, which is uglier and correct. */
 function nextName() {
+  const s = site();
+  const code = siteCode(s);
+  if (code) {
+    let n = 0;
+    for (const t of s.transects) {
+      const num = transectNumber(t.name);
+      if (num && String(t.name || '').toUpperCase().startsWith(`${code}_T`)) n = Math.max(n, num);
+    }
+    return transectId(code, n + 1);
+  }
   let n = 0;
   for (const { t } of allTransects()) {
     const m = /^T(\d+)$/.exec(t.name || '');
     if (m) n = Math.max(n, +m[1]);
   }
   return `T${n + 1}`;
+}
+
+/** Re-id a site's transects after its code changes.
+ *
+ *  Only the ones still carrying an id this app generated are touched; a
+ *  name somebody typed by hand is theirs and is left alone. Called when the
+ *  code is set after transects have already run, which happens whenever
+ *  somebody starts logging before filling in the Setup page. */
+function recodeSite(s, oldCode) {
+  const code = siteCode(s);
+  let moved = 0;
+  s.transects.forEach((t, i) => {
+    const generated = t.name === transectId(oldCode, transectNumber(t.name))
+      || /^T\d+$/.test(t.name || '');
+    if (!generated) return;
+    const next = transectId(code, i + 1);
+    if (next !== t.name) { t.name = next; moved += 1; }
+  });
+  return moved;
+}
+
+
+/* =====================================================================
+ *  The roster
+ *
+ *  Which projects and sites this programme actually works, taken from
+ *  survey_log/ROV_survey_flights.csv -- 325 flights, so these are the
+ *  names that have really been used rather than a wish list. Nothing here
+ *  forbids anything: every one of these fields still takes free text. The
+ *  point is to stop one place being written four ways. The log already
+ *  carries "Centennial Park", "Centennial Park - Sirens of Spring
+ *  monument" and "Centennial Park - Pocket Beach" as separate sites, and
+ *  the transect column holds 1, T1, deep 1, shallow 1, NA and error.
+ *
+ *  `code` is the site code that becomes the transect id -- CNL_T1 and so
+ *  on. Only a code with evidence behind it is filled in here: Centennial
+ *  Park is CNL because KelpQuest's own ids read CNL_S24_T3. The rest are
+ *  deliberately blank. A guessed code is worse than no code, because it
+ *  travels into the telemetry, into the image classification, and nothing
+ *  downstream is ever going to question it. Type one once on the phone and
+ *  it is remembered for that site.
+ *
+ *  Pipe-separated because site names contain apostrophes and commas and
+ *  nothing else here should have to care.
+ * ===================================================================== */
+const PROJECTS = ['Port of Seattle', 'HSIL', 'Olympic Coast', 'Other'];
+
+const SITE_ROSTER = `
+Elliott Bay|Centennial Park|CNL
+Elliott Bay|Sirens of Spring|
+Elliott Bay|Pocket Beach|
+Elliott Bay|Magnolia|
+Elliott Bay|EBM West|
+Elliott Bay|EBM Central|
+Elliott Bay|EBM East|
+Elliott Bay|Elliott Bay Marina breakwater|
+Elliott Bay|Grain Elevator|
+Elliott Bay|N. Grain Elevator|
+Elliott Bay|Grain Elevator - Tire reef|
+Elliott Bay|East Waterway|
+Elliott Bay|Coast Guard Station|
+Elliott Bay|Jack Block Park|
+Elliott Bay|N. Fishing Pier|
+Elliott Bay|Pier 59|
+Elliott Bay|Pier 62|
+Elliott Bay|Centennial Park - Sirens of Spring monument|
+Elliott Bay|Centennial Park - Pocket Beach|
+Central Puget Sound|Jefferson Head|
+Central Puget Sound|Kingston|
+San Juan Islands|Satellite Island|
+San Juan Islands|N. Satellite Island|
+San Juan Islands|Shaw Island|
+San Juan Islands|S. Shaw Island|
+San Juan Islands|Friday Harbor|
+San Juan Islands|Deadman's Bay|
+Strait of Juan de Fuca|Neah Bay|
+Strait of Juan de Fuca|Neah Bay - Mushroom rock|
+Strait of Juan de Fuca|Neah Bay - South of Mushroom rock|
+Strait of Juan de Fuca|Neah Bay - Seal Rock|
+Strait of Juan de Fuca|Neah Bay - Wadaah (RF site 5)|
+Strait of Juan de Fuca|Mushroom Rock|
+Strait of Juan de Fuca|Koitlah Pt|
+Strait of Juan de Fuca|Tatoosh Island|
+Fidalgo Island|Anacortes - Burrows Island|
+Other|Cathlamet|
+`.trim().split('\n').map((line) => {
+  const [region, name, code] = line.split('|');
+  return { region, name, code: code || '' };
+});
+
+/** Site codes typed on this phone, by site name. */
+const CODES_KEY = 'ccr-field-log/site-codes';
+
+function knownCodes() {
+  try { return JSON.parse(store.get(CODES_KEY) || '{}'); } catch { return {}; }
+}
+
+function rememberCode(name, code) {
+  const key = String(name || '').trim().toLowerCase();
+  const c = cleanCode(code);
+  if (!key || !c) return;
+  const all = knownCodes();
+  all[key] = c;
+  store.set(CODES_KEY, JSON.stringify(all));
+}
+
+/** The code the roster or this phone already holds for a site, if any. */
+function codeFor(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return '';
+  const mine = knownCodes()[key];
+  if (mine) return mine;
+  const row = SITE_ROSTER.find((s) => s.name.toLowerCase() === key);
+  return row ? row.code : '';
+}
+
+/** Codes go into file names and ids, so keep them to what survives both. */
+function cleanCode(v) {
+  return String(v || '').toUpperCase().replace(/[^A-Z0-9_]/g, '').replace(/^_+|_+$/g, '');
+}
+
+/** The transect id the rest of the pipeline reads.
+ *
+ *  KelpQuest takes the site code off the front of it --
+ *  `transect_id.split("_")[0]` -- and the number off the back, `_T(\d+)$`.
+ *  So CNL_T1 and CNL_S24_T1 both parse, and the code is simply whatever
+ *  sits before the first underscore; a season can be carried in the code
+ *  field if this programme wants one. The `_T<n>` tail is always appended
+ *  here rather than typed, for the reason KelpQuest gives on its own
+ *  version of this field: the number is added for you "so transect 6
+ *  cannot be uploaded as transect 1 because somebody edited half the id".
+ */
+const transectId = (code, n) => (code ? `${code}_T${n}` : `T${n}`);
+
+const siteCode = (s) => cleanCode(s && s.code);
+
+/** Pull the number back out of an id this app wrote. */
+function transectNumber(name) {
+  const m = /_?T(\d+)$/i.exec(String(name || ''));
+  return m ? +m[1] : null;
 }
 
 /* ------------------------------------------------------------------ *
@@ -897,10 +1067,29 @@ function onPause() {
   snapshot();
   const open = r.pauses.find((p) => !p.end);
   const now = Date.now();
-  if (open) { open.end = stamp(now); toast(`Resumed ${open.end.tc}`); }
-  else { r.pauses.push({ start: stamp(now), end: null }); toast(`Paused ${r.pauses.at(-1).start.tc}`); }
   buzz(25);
+  if (open) {
+    open.end = stamp(now);
+    save(); renderAll();
+    toast(`Resumed ${open.end.tc}`);
+    return;
+  }
+
+  // The pause is stamped first and stands on its own: the note sheet that
+  // opens next can be cancelled, dawdled over or never saved, and the time
+  // is already right. Time first, always -- same rule as + Note.
+  const at = stamp(now);
+  if (!at.id) at.id = `p${now}`;
+  r.pauses.push({ start: at, end: null, id: at.id });
   save(); renderAll();
+
+  // Why the surveying stopped is the half of a pause that was missing. A
+  // pause with no reason is a hole in the record that nobody can fill in
+  // afterwards: a gap in the imagery that might be a disarm, a camera, a
+  // tether snag or the vehicle wandering off line, and those are not the
+  // same thing to anyone reading the data later.
+  openNote({ id: `n${now}`, at: { ...at }, tag: '', text: '', pause_id: at.id },
+           null, { pause: r.pauses.at(-1), transect: r });
 }
 
 function buzz(pattern) {
@@ -1009,10 +1198,83 @@ function renderList() {
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+const OTHER = '\u0000other';
+
+function seenValues() {
+  try { return JSON.parse(store.get(SEEN_KEY) || '{}'); } catch { return {}; }
+}
+
+/** The project and site pickers, and what the ids will look like.
+ *
+ *  A select rather than a free-text box with suggestions under it: on a
+ *  phone, in a swell, the roster has to be the easy path and typing the
+ *  awkward one, or the log fills up with four spellings of one place
+ *  again. Anything not on the roster is still one tap away. */
+function paintChoices() {
+  const seen = seenValues();
+  const opt = (v, label) => `<option value="${esc(v)}">${esc(label ?? v)}</option>`;
+
+  // ---- project ----------------------------------------------------
+  const extraProjects = (seen.project || []).filter((v) => !PROJECTS.includes(v));
+  const pOn = S.project && !PROJECTS.includes(S.project) && !extraProjects.includes(S.project);
+  $('#f-project').innerHTML = opt('', 'Choose a project')
+    + PROJECTS.map((v) => opt(v)).join('')
+    + (extraProjects.length
+      ? `<optgroup label="Used on this phone">${extraProjects.map((v) => opt(v)).join('')}</optgroup>` : '')
+    + (pOn ? opt(S.project) : '')
+    + opt(OTHER, 'Another project\u2026');
+  $('#f-project').value = S.project || '';
+
+  // ---- site -------------------------------------------------------
+  const regions = [];
+  for (const s of SITE_ROSTER) {
+    let g = regions.find((r) => r.region === s.region);
+    if (!g) { g = { region: s.region, names: [] }; regions.push(g); }
+    g.names.push(s.name);
+  }
+  const onRoster = new Set(SITE_ROSTER.map((s) => s.name));
+  const extraSites = (seen.site || []).filter((v) => !onRoster.has(v));
+  const here = site().name;
+  const sOn = here && !onRoster.has(here) && !extraSites.includes(here);
+  $('#f-site').innerHTML = opt('', 'Choose a site')
+    + regions.map((g) =>
+      `<optgroup label="${esc(g.region)}">${g.names.map((v) => opt(v)).join('')}</optgroup>`).join('')
+    + (extraSites.length
+      ? `<optgroup label="Used on this phone">${extraSites.map((v) => opt(v)).join('')}</optgroup>` : '')
+    + (sOn ? opt(here) : '')
+    + opt(OTHER, 'Another site\u2026');
+  $('#f-site').value = here || '';
+
+  $('#f-project-other').style.display = 'none';
+  $('#f-site-other').style.display = 'none';
+  paintCode();
+}
+
+/** The code box, and what the next transect will actually be called. */
+function paintCode() {
+  const s = site();
+  const code = siteCode(s);
+  $('#f-code').value = s.code || '';
+  $('#idpreview').textContent = s.name || code ? nextName() : '\u2014';
+
+  const done = s.transects.length;
+  if (!s.name) {
+    $('#codehint').textContent = 'Pick a site and the code comes with it, where this phone knows one.';
+  } else if (code) {
+    $('#codehint').textContent = `${s.name} is ${code}. Numbering restarts at each site, so the `
+      + `code is what keeps ${code}_T1 apart from the next site's T1 -- it travels with the `
+      + 'telemetry into the image classification.';
+  } else {
+    $('#codehint').textContent = `No code for ${s.name} yet. Without one the numbering has to run `
+      + 'across the whole day, because two sites both holding a T1 is rejected downstream. '
+      + 'Type it once and this phone keeps it.'
+      + (done ? ` The ${done} transect${done > 1 ? 's' : ''} already logged here will be renamed.` : '');
+  }
+}
+
 function renderSetup() {
   $('#f-date').value = S.date;
-  $('#f-project').value = S.project;
-  $('#f-site').value = site().name;
+  paintChoices();
   $('#f-vessel').value = S.vessel;
   $('#f-lead').value = S.lead;
   $('#f-personnel').value = S.personnel;
@@ -1257,9 +1519,16 @@ function renderPauses(t) {
       <div class="grid2 times">
         <div>${timeField(`p-${i}-s`, 'From', p.start?.tc)}</div>
         <div>${timeField(`p-${i}-e`, 'To', p.end?.tc)}</div>
-      </div>`;
+      </div>
+      <label for="p-${i}-r">Why</label>
+      <input id="p-${i}-r" value="${esc(p.reason || '')}"
+             placeholder="ROV disarmed, camera cut out, off line…">`;
     host.appendChild(d);
     wireTime(`#p-${i}-s`); wireTime(`#p-${i}-e`);
+    $(`#p-${i}-r`).addEventListener('change', (e) => {
+      p.reason = e.target.value.trim();
+      save(); renderAll();
+    });
     const push = () => {
       const a = $(`#p-${i}-s`).value.trim(), b = $(`#p-${i}-e`).value.trim();
       p.start = a ? Object.assign({}, p.start || {}, { tc: a }) : null;
@@ -1873,6 +2142,7 @@ function drawSitesMap() {
 
 let noteDraft = null;      // the note being edited (a copy)
 let noteTarget = null;     // the note in S.notes it came from, or null if new
+let notePause = null;      // {pause, transect} when the note explains a pause
 
 /** Which transect a time of day falls inside, or null.
  *
@@ -1905,10 +2175,13 @@ function addNote() {
   openNote({ id: `n${at.epoch_ms}`, at, tag: '', text: '' }, null);
 }
 
-function openNote(note, target) {
+function openNote(note, target, forPause) {
   noteDraft = { ...note, at: { ...note.at } };
   noteTarget = target;
-  $('#notetitle').textContent = target ? 'Note' : `Note at ${note.at.tc}`;
+  notePause = forPause || null;
+  $('#notetitle').textContent = notePause
+    ? `Why ${notePause.transect.name} paused`
+    : (target ? 'Note' : `Note at ${note.at.tc}`);
   $('#n-time').value = note.at.tc;
   $('#n-text').value = note.text || '';
   $('#n-delete').style.display = target ? '' : 'none';
@@ -1943,7 +2216,10 @@ function paintChips() {
 function paintNoteWhere() {
   const row = transectAt($('#n-time').value.trim() || noteDraft.at.tc);
   const p = noteDraft.at.position;
-  const where = row ? `Inside ${row.t.name}.` : 'Between transects.';
+  const where = notePause
+    ? `${notePause.transect.name} is paused from ${notePause.pause.start.tc}. `
+      + 'Tap Resume when it is back on line.'
+    : (row ? `Inside ${row.t.name}.` : 'Between transects.');
   const pos = p
     ? ` Position ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (\u00b1${p.accuracy_m} m).`
     : ' No position recorded.';
@@ -1962,12 +2238,30 @@ function saveNote() {
   snapshot();
   if (noteTarget) Object.assign(noteTarget, noteDraft);
   else S.notes.push(noteDraft);
+
+  // The reason is written onto the pause itself as well as into the notes.
+  // survey.py ignores the extra keys, and a pause that carries its own
+  // reason can be read without re-joining it to a list of notes by time --
+  // which is the join everybody gets wrong.
+  if (notePause) {
+    const tag = tagById(noteDraft.tag);
+    notePause.pause.note_id = noteDraft.id;
+    notePause.pause.reason = [tag ? tag.label : '', noteDraft.text]
+      .filter(Boolean).join(' — ');
+  }
   S.notes.sort((a, b) => (parseHhmmss(a.at.tc) ?? 0) - (parseHhmmss(b.at.tc) ?? 0));
 
   const saved = noteTarget || noteDraft;
   const tag = tagById(saved.tag);
+  const wasPause = notePause;
+  notePause = null;
   save(); renderAll();
   $('#notesheet').close();
+
+  if (wasPause) {
+    toast(`${wasPause.transect.name} paused ${wasPause.pause.start.tc} · ${wasPause.pause.reason}`);
+    return;
+  }
 
   // A note saying the minute was not survey imagery, inside a transect that
   // still claims it, is a contradiction nobody downstream can resolve. Offer
@@ -1976,18 +2270,25 @@ function saveNote() {
   const r = runningT();
   if (tag?.pause && r && !r.pauses.some((x) => !x.end) && transectAt(saved.at.tc)?.t === r) {
     toast(`${tag.label} at ${saved.at.tc}.`, `Pause ${r.name} from here`,
-      () => pauseFrom(saved.at));
+      () => pauseFrom(saved.at, saved));
   } else {
     toast(`Noted at ${saved.at.tc}.`, 'Edit', () => openNote(saved, saved));
   }
 }
 
-function pauseFrom(at) {
+function pauseFrom(at, note) {
   const r = runningT();
   if (!r) { toast('That transect has ended -- add the pause from its Edit screen.'); return; }
   if (r.pauses.some((p) => !p.end)) { toast(`${r.name} is already paused.`); return; }
   snapshot();
-  r.pauses.push({ start: { ...at }, end: null });
+  const tag = tagById(note?.tag);
+  r.pauses.push({
+    start: { ...at }, end: null,
+    // The note that caused the pause is its reason. Coming at it from this
+    // side the two were never joined up before.
+    note_id: note?.id ?? null,
+    reason: [tag ? tag.label : '', note?.text].filter(Boolean).join(' — ') || null,
+  });
   save(); renderAll();
   toast(`${r.name} paused from ${at.tc}. Tap Resume when it is back on line.`);
 }
@@ -2051,9 +2352,19 @@ function problems() {
   if (!S.project.trim()) err('No project.');
 
   const names = new Map();
+  const coded = S.sites.filter((s) => siteCode(s));
+  if (S.sites.length > 1 && coded.length && coded.length < S.sites.length) {
+    note('Some sites today have a code and some do not, so the transect ids are '
+      + 'a mix of CNL_T1 and T1. Give every site a code, or none of them.');
+  }
   S.sites.forEach((s, si) => {
     const where = s.name || `site ${si + 1}`;
     if (!s.name.trim()) err(`Site ${si + 1} has no name.`);
+    if (!siteCode(s) && s.transects.length) {
+      note(`${where} has no site code, so its transects are ${s.transects[0].name} rather `
+        + 'than a site-prefixed id. The code travels with the telemetry into the image '
+        + 'classification, and adding it afterwards means editing every file.');
+    }
     if (!s.transects.length) { err(`${where} has no transects.`); return; }
 
     s.transects.forEach((t) => {
@@ -2081,6 +2392,13 @@ function problems() {
           return;
         }
         spans.push([fs, fe, i + 1]);
+        // A pause with no reason is a hole nobody can fill in later: the
+        // imagery simply stops, and whether that was a disarm, a dead
+        // camera or the vehicle off line is not recoverable from the file.
+        if (!String(p.reason || '').trim()) {
+          note(`${t.name} pause ${i + 1} (${p.start.tc}-${p.end.tc}) does not say why. `
+            + 'Open the transect and fill in Why.');
+        }
       });
       spans.sort((x, y) => x[0] - y[0]);
       for (let i = 1; i < spans.length; i += 1) {
@@ -2163,6 +2481,11 @@ function buildPlan() {
     timezone: S.timezone,
     sites: S.sites.map((s) => ({
       name: s.name, project: S.project, date: S.date,
+      // The site code, and below it the number the id carries. survey.py
+      // ignores both; KelpQuest reads the code off the front of the
+      // transect id and the number off the back, and this saves it
+      // re-deriving them from a string.
+      site_code: siteCode(s) || null,
       // Extra, like the rest: survey.py builds a Site from name, project and
       // date alone and ignores this.
       anchor: s.anchor ? {
@@ -2174,11 +2497,19 @@ function buildPlan() {
       } : null,
       transects: s.transects.map((t) => ({
         name: t.name,
+        transect_id: t.name,
+        site_code: siteCode(s) || null,
+        transect_number: transectNumber(t.name),
         start_tc: t.start?.tc ?? '',
         end_tc: t.end?.tc ?? '',
         pauses: (t.pauses || [])
           .filter((p) => p.start?.tc && p.end?.tc)
-          .map((p) => ({ start_tc: p.start.tc, end_tc: p.end.tc })),
+          .map((p) => ({
+            start_tc: p.start.tc, end_tc: p.end.tc,
+            // extra, ignored by survey.py: why the surveying stopped
+            reason: p.reason || null,
+            note_id: p.note_id || null,
+          })),
         // ---- extra, ignored by survey.py, kept for whatever wants it ----
         start_tc25: t.start?.tc25 ?? null,
         end_tc25: t.end?.tc25 ?? null,
@@ -2445,8 +2776,51 @@ async function keepAwake(on) {
 function bindFields() {
   const bind = (sel, set) => $(sel).addEventListener('change', (e) => { set(e.target.value); save(); renderAll(); });
   bind('#f-date', (v) => { S.date = v; });
-  bind('#f-project', (v) => { S.project = v.trim(); remember('project', v); });
-  bind('#f-site', (v) => { site().name = v.trim(); remember('site', v); });
+  const pickOther = (sel, box) => {
+    $(sel).addEventListener('change', (e) => {
+      if (e.target.value !== OTHER) return;
+      const el = $(box);
+      el.style.display = '';
+      el.value = '';
+      el.focus();
+    });
+  };
+  pickOther('#f-project', '#f-project-other');
+  pickOther('#f-site', '#f-site-other');
+
+  const setProject = (v) => { S.project = String(v).trim(); remember('project', v); save(); renderAll(); };
+  $('#f-project').addEventListener('change', (e) => {
+    if (e.target.value !== OTHER) setProject(e.target.value);
+  });
+  $('#f-project-other').addEventListener('change', (e) => setProject(e.target.value));
+
+  const setSite = (v) => {
+    const s = site();
+    const was = siteCode(s);
+    s.name = String(v).trim();
+    remember('site', s.name);
+    // A site the phone already has a code for brings it along; one it does
+    // not keeps whatever is in the box, so a code typed first is not lost
+    // by then choosing the site it belongs to.
+    const found = codeFor(s.name);
+    if (found) s.code = found;
+    if (siteCode(s) !== was) recodeSite(s, was);
+    save(); renderAll();
+  };
+  $('#f-site').addEventListener('change', (e) => {
+    if (e.target.value !== OTHER) setSite(e.target.value);
+  });
+  $('#f-site-other').addEventListener('change', (e) => setSite(e.target.value));
+
+  $('#f-code').addEventListener('change', (e) => {
+    const s = site();
+    const was = siteCode(s);
+    s.code = cleanCode(e.target.value);
+    rememberCode(s.name, s.code);
+    const moved = recodeSite(s, was);
+    save(); renderAll();
+    if (moved) toast(`${moved} transect${moved > 1 ? 's' : ''} renamed to ${siteCode(s)}_T1...`);
+  });
   bind('#f-vessel', (v) => { S.vessel = v.trim(); });
   bind('#f-lead', (v) => { S.lead = v.trim(); });
   bind('#f-personnel', (v) => { S.personnel = v.trim(); });
@@ -2465,6 +2839,13 @@ function bindFields() {
   $('#n-save').addEventListener('click', saveNote);
   $('#n-delete').addEventListener('click', deleteNote);
   $('#note-cancel').addEventListener('click', () => $('#notesheet').close());
+  $('#notesheet').addEventListener('close', () => {
+    if (notePause) {
+      toast(`${notePause.transect.name} is paused from ${notePause.pause.start.tc} `
+        + 'with no reason given.');
+    }
+    notePause = null;
+  });
 
   // Cancel, the header's Cancel, Escape, the back gesture: everything that
   // leaves the transect sheet other than Save puts the transect back.
@@ -2503,7 +2884,7 @@ function bindFields() {
     const name = prompt('Name of the next site');
     if (name == null) return;
     snapshot();
-    S.sites.push({ name: name.trim(), anchor: null, transects: [] });
+    S.sites.push({ name: name.trim(), code: codeFor(name), anchor: null, transects: [] });
     S.active = S.sites.length - 1;
     save(); renderAll(); showView('transects');
     toast(`Logging to ${name.trim() || 'the new site'}.`);
@@ -2541,11 +2922,7 @@ function remember(key, value) {
 }
 
 function paintSuggestions() {
-  let seen = {};
-  try { seen = JSON.parse(store.get(SEEN_KEY) || '{}'); } catch {}
-  for (const [key, id] of [['project', '#l-project'], ['site', '#l-site']]) {
-    $(id).innerHTML = (seen[key] || []).map((v) => `<option value="${esc(v)}">`).join('');
-  }
+  paintChoices();
 }
 
 let ticks = 0;
