@@ -339,6 +339,7 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     <div id="anchorbox" class="fixbox none">Nothing recorded.</div>
     <canvas id="anchormap" class="map"></canvas>
     <p class="hint" id="anchormapnote"></p>
+    <button class="sec quiet basemap-toggle" type="button" aria-pressed="false">Load a basemap</button>
     <label for="f-anchor">Or type it in</label>
     <div class="timefield">
       <input id="f-anchor" autocapitalize="characters" autocomplete="off"
@@ -409,6 +410,7 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     </p>
     <canvas id="sitesmap" class="map tall"></canvas>
     <p class="hint" id="sitesmapnote"></p>
+    <button class="sec quiet basemap-toggle" type="button" aria-pressed="false">Load a basemap</button>
     <ol id="sitelist" style="list-style:none;padding:0;margin:10px 0 0"></ol>
     <button class="big ghost" id="btn-addsite" type="button">Add another site</button>
   </section>
@@ -1384,12 +1386,116 @@ function nearestPast(name, a) {
 
 const MAP_PAD = 30;
 const MAP_MIN_SPAN_M = 120;
+const MERC_CIRCUMFERENCE = 40075016.686;
+
+/* ---- the optional basemap ------------------------------------------
+ *
+ *  Off until somebody turns it on, and worth being plain about why. Asking
+ *  for the tile that covers a place is telling the server that serves it
+ *  roughly where the boat is, and that server is not ours. It is also useless
+ *  at the moment it would help most -- there is no signal at Neah Bay to
+ *  fetch anything with.
+ *
+ *  So it is opt-in, once, with the trade spelled out; and once a square has
+ *  been fetched the service worker keeps it for good, which means a site
+ *  whose tiles were loaded alongside the dock still draws with the network
+ *  off. The map underneath does not depend on any of it: the fixes, the grid,
+ *  the scale bar and the distances are drawn either way, and a tile that does
+ *  not arrive simply leaves its square empty.
+ * ------------------------------------------------------------------ */
+
+const TILE_HOST = 'tile.openstreetmap.org';
+const TILE_SIZE = 256;
+const TILE_MAX_Z = 19;
+const TILE_BUDGET = 40;          // a canvas this size needs about six
+const BASEMAP_KEY = 'ccr-field-log/basemap';
+const OSM_CREDIT = '\u00a9 OpenStreetMap contributors';
+
+const basemapOn = () => store.get(BASEMAP_KEY) === 'on';
+
+const tileImages = new Map();
+let tileRedraw = null;
+
+/** The tile if it is ready to draw, or null while it is on its way.
+ *
+ *  Tiles arrive whenever they arrive, so the map is drawn without them and
+ *  drawn again as they land. Redraws are collapsed into one frame: a dozen
+ *  tiles finishing together must not mean a dozen full redraws. */
+function tile(url) {
+  const have = tileImages.get(url);
+  if (have) return have.complete && have.naturalWidth ? have : null;
+  const img = new Image();
+  // Origin only: it identifies the app to the tile server, as its usage
+  // policy asks, without handing over the page's address.
+  img.referrerPolicy = 'origin';
+  img.decoding = 'async';
+  const done = () => {
+    if (tileRedraw) return;
+    tileRedraw = requestAnimationFrame(() => { tileRedraw = null; redrawMaps(); });
+  };
+  img.onload = done;
+  img.onerror = done;
+  img.src = url;
+  tileImages.set(url, img);
+  return null;
+}
+
+function redrawMaps() {
+  if ($('#v-setup')?.classList.contains('on')) drawAnchorMap();
+  if ($('#v-sites')?.classList.contains('on')) drawSitesMap();
+}
+
+/** Turn the basemap on or off, asking once before the first tile is fetched. */
+function toggleBasemap() {
+  if (basemapOn()) {
+    store.set(BASEMAP_KEY, 'off');
+    toast('Basemap off. Tiles already fetched are kept.');
+  } else {
+    const ok = confirm(
+      'Load a basemap from OpenStreetMap?\n\n'
+      + 'Asking for the tiles that cover a place tells openstreetmap.org '
+      + 'roughly where this phone is. Tiles are kept once fetched, so a site '
+      + 'loaded with signal still draws without it.\n\n'
+      + 'The fixes, grid, scale and distances are drawn either way.');
+    if (!ok) return;
+    store.set(BASEMAP_KEY, 'on');
+    toast('Basemap on. It needs signal the first time at each site.');
+  }
+  paintBasemapButtons();
+  redrawMaps();
+}
+
+function paintBasemapButtons() {
+  const on = basemapOn();
+  for (const b of $$('.basemap-toggle')) {
+    b.textContent = on ? 'Basemap on \u00b7 tap to turn off' : 'Load a basemap';
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+
+/* ---- the map ------------------------------------------------------- */
 
 /** Round numbers a person reads off a scale bar: 1, 2, 5, 10, 20, 50 ... */
 function niceStep(raw) {
   const pow = 10 ** Math.floor(Math.log10(raw));
   const n = raw / pow;
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
+}
+
+/** Web Mercator, as a fraction of the world square.
+ *
+ *  The projection has to be Mercator because the tiles are: drawing Mercator
+ *  tiles into the flat local frame this used to use would stretch them by
+ *  1/cos(latitude), which at 47 degrees north is half as tall again, and the
+ *  shoreline would sit visibly wrong against the fixes. Over the few hundred
+ *  metres a site covers Mercator is locally isotropic, so a metre is a metre
+ *  in both directions and the scale bar stays honest. */
+function mercator(lat, lon) {
+  const s = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180);
+  return {
+    mx: (lon + 180) / 360,
+    my: 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI),
+  };
 }
 
 function drawMap(canvas, pts, note) {
@@ -1425,52 +1531,76 @@ function drawMap(canvas, pts, note) {
     return true;
   }
 
-  // Equirectangular about the middle of what is being drawn: at these
-  // latitudes and over a few kilometres it is under a metre out, and it
-  // keeps the drawing in plain metres.
   const lat0 = pts.reduce((n, p) => n + p.lat, 0) / pts.length;
-  const lon0 = pts.reduce((n, p) => n + p.lon, 0) / pts.length;
-  const mPerDegLon = M_PER_DEG_LAT * Math.cos(lat0 * Math.PI / 180);
-  const proj = pts.map((p) => ({
-    ...p,
-    x: (p.lon - lon0) * mPerDegLon,
-    y: (lat0 - p.lat) * M_PER_DEG_LAT,        // y down, so screen up is north
-  }));
+  const mPerUnit = MERC_CIRCUMFERENCE * Math.cos(lat0 * Math.PI / 180);
+  const proj = pts.map((p) => ({ ...p, ...mercator(p.lat, p.lon) }));
 
-  const reach = (p) => (p.accuracy_m || 0);
-  const minX = Math.min(...proj.map((p) => p.x - reach(p)));
-  const maxX = Math.max(...proj.map((p) => p.x + reach(p)));
-  const minY = Math.min(...proj.map((p) => p.y - reach(p)));
-  const maxY = Math.max(...proj.map((p) => p.y + reach(p)));
-  const spanX = Math.max(maxX - minX, MAP_MIN_SPAN_M);
-  const spanY = Math.max(maxY - minY, MAP_MIN_SPAN_M);
+  const reach = (p) => (p.accuracy_m || 0) / mPerUnit;
+  const minX = Math.min(...proj.map((p) => p.mx - reach(p)));
+  const maxX = Math.max(...proj.map((p) => p.mx + reach(p)));
+  const minY = Math.min(...proj.map((p) => p.my - reach(p)));
+  const maxY = Math.max(...proj.map((p) => p.my + reach(p)));
+  const floor = MAP_MIN_SPAN_M / mPerUnit;
+  const spanX = Math.max(maxX - minX, floor);
+  const spanY = Math.max(maxY - minY, floor);
   const scale = Math.min((w - 2 * MAP_PAD) / spanX, (h - 2 * MAP_PAD) / spanY);
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
   const sx = (x) => w / 2 + (x - cx) * scale;
   const sy = (y) => h / 2 + (y - cy) * scale;
+  const mPerPx = mPerUnit / scale;
 
-  // grid
-  const step = niceStep(60 / scale);
+  // ---- basemap ----
+  let asked = 0;
+  let drawn = 0;
+  if (basemapOn()) {
+    const z = Math.max(0, Math.min(TILE_MAX_Z, Math.round(Math.log2(scale / TILE_SIZE))));
+    const n = 2 ** z;
+    const tilePx = scale / n;
+    const tx0 = Math.floor((cx - (w / 2) / scale) * n);
+    const tx1 = Math.floor((cx + (w / 2) / scale) * n);
+    const ty0 = Math.floor((cy - (h / 2) / scale) * n);
+    const ty1 = Math.floor((cy + (h / 2) / scale) * n);
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= TILE_BUDGET) {
+      for (let tx = tx0; tx <= tx1; tx += 1) {
+        for (let ty = ty0; ty <= ty1; ty += 1) {
+          if (ty < 0 || ty >= n) continue;
+          asked += 1;
+          const img = tile(`https://${TILE_HOST}/${z}/${((tx % n) + n) % n}/${ty}.png`);
+          if (!img) continue;
+          // A hair of overlap: neighbouring tiles landing on fractional
+          // pixels otherwise leave hairlines between them.
+          g.drawImage(img, sx(tx / n), sy(ty / n), tilePx + 1, tilePx + 1);
+          drawn += 1;
+        }
+      }
+    }
+  }
+
+  // ---- metric grid ----
+  const step = niceStep(60 * mPerPx);
+  const stepPx = step / mPerPx;
   g.strokeStyle = line;
+  g.globalAlpha = drawn ? 0.45 : 1;
   g.lineWidth = 1;
   g.beginPath();
-  for (let x = Math.ceil((cx - w / 2 / scale) / step) * step; sx(x) < w; x += step) {
-    g.moveTo(Math.round(sx(x)) + 0.5, 0); g.lineTo(Math.round(sx(x)) + 0.5, h);
+  for (let x = w / 2 % stepPx; x < w; x += stepPx) {
+    g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, h);
   }
-  for (let y = Math.ceil((cy - h / 2 / scale) / step) * step; sy(y) < h; y += step) {
-    g.moveTo(0, Math.round(sy(y)) + 0.5); g.lineTo(w, Math.round(sy(y)) + 0.5);
+  for (let y = h / 2 % stepPx; y < h; y += stepPx) {
+    g.moveTo(0, Math.round(y) + 0.5); g.lineTo(w, Math.round(y) + 0.5);
   }
   g.stroke();
+  g.globalAlpha = 1;
 
-  // points, past fixes first so today's sit on top
+  // ---- points, past fixes first so today's sit on top ----
   const order = { past: 0, transect: 1, anchor: 2 };
   for (const p of proj.sort((a, b) => (order[a.kind] ?? 1) - (order[b.kind] ?? 1))) {
-    const X = sx(p.x);
-    const Y = sy(p.y);
-    if (p.accuracy_m && p.accuracy_m * scale > 3) {
+    const X = sx(p.mx);
+    const Y = sy(p.my);
+    if (p.accuracy_m && p.accuracy_m / mPerPx > 3) {
       g.beginPath();
-      g.arc(X, Y, p.accuracy_m * scale, 0, 2 * Math.PI);
+      g.arc(X, Y, p.accuracy_m / mPerPx, 0, 2 * Math.PI);
       g.fillStyle = action; g.globalAlpha = 0.12; g.fill(); g.globalAlpha = 1;
       g.strokeStyle = action; g.setLineDash([3, 3]); g.lineWidth = 1; g.stroke();
       g.setLineDash([]);
@@ -1482,6 +1612,7 @@ function drawMap(canvas, pts, note) {
     } else if (p.kind === 'transect') {
       g.arc(X, Y, 3.5, 0, 2 * Math.PI);
       g.fillStyle = body; g.fill();
+      g.strokeStyle = panel; g.lineWidth = 1.5; g.stroke();
     } else {
       g.arc(X, Y, 7, 0, 2 * Math.PI);
       g.fillStyle = action; g.fill();
@@ -1493,7 +1624,7 @@ function drawMap(canvas, pts, note) {
       // is wider than the canvas -- so they are cut to fit, and a label that
       // would run off the right edge is written to the left of its point
       // instead. A clipped label names nothing.
-      let text = p.label.length > 26 ? `${p.label.slice(0, 25)}…` : p.label;
+      const text = p.label.length > 26 ? `${p.label.slice(0, 25)}\u2026` : p.label;
       const wide = g.measureText(text).width;
       const left = X + 10 + wide > w - 6 && X - 10 - wide > 6;
       g.textAlign = left ? 'right' : 'left';
@@ -1505,30 +1636,50 @@ function drawMap(canvas, pts, note) {
     }
   }
 
-  // scale bar and north
-  const barM = niceStep((w - 2 * MAP_PAD) / 3 / scale);
-  const barPx = barM * scale;
+  // ---- scale bar, north, credit ----
+  const barM = niceStep((w - 2 * MAP_PAD) / 3 * mPerPx);
+  const barPx = barM / mPerPx;
   const bx = 12;
   const by = h - 14;
-  g.strokeStyle = fg; g.lineWidth = 2;
-  g.beginPath();
-  g.moveTo(bx, by); g.lineTo(bx + barPx, by);
-  g.moveTo(bx, by - 4); g.lineTo(bx, by + 4);
-  g.moveTo(bx + barPx, by - 4); g.lineTo(bx + barPx, by + 4);
-  g.stroke();
-  g.fillStyle = fg; g.font = '11px system-ui, sans-serif'; g.textAlign = 'left';
-  g.fillText(barM < 1000 ? `${barM} m` : `${barM / 1000} km`, bx, by - 8);
+  g.strokeStyle = panel; g.lineWidth = 4;
+  const bar = () => {
+    g.beginPath();
+    g.moveTo(bx, by); g.lineTo(bx + barPx, by);
+    g.moveTo(bx, by - 4); g.lineTo(bx, by + 4);
+    g.moveTo(bx + barPx, by - 4); g.lineTo(bx + barPx, by + 4);
+    g.stroke();
+  };
+  bar();                                   // a halo, so it reads over a tile
+  g.strokeStyle = fg; g.lineWidth = 2; bar();
+  g.font = '11px system-ui, sans-serif'; g.textAlign = 'left';
+  g.lineWidth = 3; g.strokeStyle = panel;
+  const barLabel = barM < 1000 ? `${barM} m` : `${barM / 1000} km`;
+  g.strokeText(barLabel, bx, by - 8);
+  g.fillStyle = fg; g.fillText(barLabel, bx, by - 8);
 
   g.textAlign = 'center';
   g.font = '700 12px system-ui, sans-serif';
-  g.fillText('N', w - 16, 20);
+  g.lineWidth = 3; g.strokeStyle = panel;
+  g.strokeText('N', w - 16, 20);
+  g.fillStyle = fg; g.fillText('N', w - 16, 20);
   g.beginPath();
   g.moveTo(w - 16, 24); g.lineTo(w - 16, 38);
   g.moveTo(w - 16, 24); g.lineTo(w - 20, 30);
   g.moveTo(w - 16, 24); g.lineTo(w - 12, 30);
+  g.strokeStyle = panel; g.lineWidth = 3.5; g.stroke();
   g.strokeStyle = fg; g.lineWidth = 1.5; g.stroke();
+
+  if (drawn) {
+    // Required by the tiles' licence whenever any of them is on screen.
+    g.font = '10px system-ui, sans-serif'; g.textAlign = 'right';
+    g.lineWidth = 3; g.strokeStyle = panel;
+    g.strokeText(OSM_CREDIT, w - 6, h - 5);
+    g.fillStyle = body; g.fillText(OSM_CREDIT, w - 6, h - 5);
+  }
+  canvas.dataset.tiles = `${drawn}/${asked}`;
   return true;
 }
+
 
 /* ---- the anchor itself -------------------------------------------- */
 
@@ -1611,12 +1762,28 @@ function drawAnchorMap() {
       kind: 'transect', label: 'phone now' });
   }
   drawMap($('#anchormap'), pts, 'No anchor and no fix yet.');
-  $('#anchormapnote').textContent = pts.length
-    ? 'Positions only \u2014 there is no coastline on this. '
-      + (pastAnchors(site().name).length
-        ? 'The hollow rings are where this site was anchored before.'
-        : 'Grid squares and the bar are metres.')
-    : '';
+  const bits = [];
+  if (pts.length) {
+    bits.push(basemapWords($('#anchormap')));
+    bits.push(pastAnchors(site().name).length
+      ? 'The hollow rings are where this site was anchored before.'
+      : 'Grid squares and the bar are metres.');
+  }
+  $('#anchormapnote').textContent = bits.filter(Boolean).join(' ');
+}
+
+/** What the basemap managed, in the map's own caption.
+ *
+ *  A half-drawn basemap has to say so. Squares that did not arrive are not
+ *  a fault to hide: they mean this site has not been loaded with signal yet,
+ *  and the grid is doing the work instead. */
+function basemapWords(canvas) {
+  if (!basemapOn()) return 'Positions only \u2014 there is no coastline on this.';
+  const [drawn, asked] = (canvas.dataset.tiles || '0/0').split('/').map(Number);
+  if (!asked) return 'Positions only \u2014 the view is too wide for the basemap.';
+  if (drawn === asked) return `Basemap from OpenStreetMap \u00b7 ${OSM_CREDIT}.`;
+  if (!drawn) return 'No basemap squares yet \u2014 they need signal the first time at a site.';
+  return `Basemap part-loaded, ${drawn} of ${asked} squares \u00b7 ${OSM_CREDIT}.`;
 }
 
 function drawSitesMap() {
@@ -1635,7 +1802,7 @@ function drawSitesMap() {
 
   const anchored = S.sites.filter((st) => st.anchor);
   const bits = [];
-  if (pts.length) bits.push('Positions only \u2014 there is no coastline on this.');
+  if (pts.length) bits.push(basemapWords($('#sitesmap')));
   if (anchored.length > 1) {
     // The distance between the day's sites is the one number a plot like this
     // can give that a list of coordinates cannot.
@@ -2273,6 +2440,7 @@ function bindFields() {
     toast(`Recorded: cameras synced at ${S.synced_at.tc}.`);
   });
   $('#btn-clockcheck').addEventListener('click', clockCheck);
+  $$('.basemap-toggle').forEach((b) => b.addEventListener('click', toggleBasemap));
   $('#btn-anchor').addEventListener('click', anchorHere);
   $('#btn-anchor-set').addEventListener('click', anchorFromText);
   $('#f-anchor').addEventListener('keydown', (e) => { if (e.key === 'Enter') anchorFromText(); });
@@ -2358,6 +2526,7 @@ function tick() {
 
 function init() {
   bindFields();
+  paintBasemapButtons();
   paintSuggestions();
   renderAll();
   paintClockNote();

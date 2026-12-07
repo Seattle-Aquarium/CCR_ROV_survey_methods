@@ -149,7 +149,8 @@ chartplotter shows — and the day is written out as the `surveys.json` the two
 programs above already read — no slate, and nothing retyped afterwards. An
 offline web app: open it once with signal, add it to the home screen, and it
 runs in airplane mode, maps included — they are drawn from the fixes
-themselves, since there is no network out there to fetch a basemap with. See
+themselves, with an opt-in OpenStreetMap basemap under them that keeps the
+squares it has already fetched. See
 [`field_log/README.md`](field_log/README.md), which explains the clock chain it
 depends on. **First version; not yet flown — carry the paper log too.**
 

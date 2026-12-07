@@ -256,19 +256,46 @@ filed by transect name alone.
 
 ### The maps
 
-**There is no basemap, and that is deliberate.** One would need the network the
-surveys do not have, and tiles fetched from somewhere else would also be telling
-that somewhere else where the boat is. So the maps draw only what the app knows:
-the fixes, their accuracy rings, a metric grid, a scale bar and north. Each says
-underneath that there is no coastline on it, and a test guards against a tile
-layer arriving without that being thought about again.
+The map underneath is always the same thing: the fixes, their accuracy rings,
+a metric grid, a scale bar and north, drawn on a canvas from what the app itself
+knows. No library, no build step, nothing fetched to make it work.
 
-That is enough for what they are for. The question at the anchor is *is this the
-position I think it is*, and it is answered by the distance to where this site
-was anchored last time — drawn as hollow rings beside today's filled one. The
-question on the Sites page is *where did the day go*, and a scaled plot of the
-sites and transect starts, with the distances between them written underneath,
-answers it.
+That alone answers both questions asked of it. At the anchor — *is this the
+position I think it is* — the answer is the distance to where this site was
+anchored last time, drawn as hollow rings beside today's filled one. On the
+Sites page — *where did the day go* — it is a scaled plot of the sites and
+transect starts with the distances between them written underneath.
+
+#### The basemap is an overlay, and it is opt-in
+
+**Load a basemap** puts OpenStreetMap tiles under all of that. It is off until
+somebody turns it on, and turning it on asks first, because two things are true
+of it:
+
+* **Asking for the tiles that cover a place tells `openstreetmap.org` roughly
+  where this phone is.** That server is not ours. It is a small thing and it is
+  the operator's call, not a default.
+* **It needs signal the first time at each site**, which is exactly what Neah
+  Bay does not have. Once a square has been fetched the service worker keeps it
+  for good in a cache of its own — one that publishing a new version of the app
+  does not clear — so a site loaded alongside the dock still draws months later
+  with the network off.
+
+A tile that does not arrive leaves its square empty and the grid carries on
+underneath; the caption says so rather than letting a half-drawn map look
+broken — *"No basemap squares yet — they need signal the first time at a
+site."* Where tiles are drawn, `© OpenStreetMap contributors` is drawn with
+them, as their licence requires.
+
+The projection is Web Mercator, because the tiles are. Drawing Mercator tiles
+into the flat local frame the map used before would stretch them by
+1/cos(latitude) — half as tall again at 47° N — and the shoreline would sit
+visibly wrong against the fixes. Over the few hundred metres a site covers
+Mercator is locally isotropic, so a metre is a metre in both directions and the
+scale bar stays honest.
+
+A test matches braces to check that the one place a tile URL is built really is
+inside the opt-in, so tiles cannot start being fetched by accident.
 
 ### Export
 
@@ -398,8 +425,13 @@ than in the field. It checks that:
   the same position as its decimal degrees, zero-padded as a plotter writes it;
 * an anchor records whether it was measured or typed, and a measured one
   carries its accuracy;
-* no tile source or mapping library is referenced, and every `fetch` stays on
-  this origin;
+* the basemap is off unless storage says otherwise, the one place a tile URL
+  is built sits inside that check (verified by matching braces, not by hoping a
+  regex lands right), and turning it on asks before it fetches anything;
+* the tiles are credited when they are drawn;
+* no mapping library came along, the tile server is the only outside host, and
+  every `fetch` stays on this origin;
+* a new version of the app does not throw the fetched tiles away;
 * every file the app serves is in the service worker's offline shell;
 * and nothing is loaded from a CDN.
 

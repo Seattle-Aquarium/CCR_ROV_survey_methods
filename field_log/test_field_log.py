@@ -199,25 +199,122 @@ def test_an_anchor_says_where_it_came_from():
             assert a["accuracy_m"] is not None, "a measured fix should carry its accuracy"
 
 
-def test_the_map_is_drawn_from_positions_alone():
-    """No tiles, from anywhere.
+def block_after(src: str, opener: str) -> str:
+    """The braced block that `opener` starts, by counting braces."""
+    at = src.index(opener)
+    depth = 0
+    for i in range(at, len(src)):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[at:i + 1]
+    raise AssertionError(f"{opener!r} is never closed")
 
-    A basemap would need the network the surveys do not have, and fetching
-    one would tell whoever served it where the boat is. The map draws the
-    app's own fixes and says so underneath; this guards against a tile layer
-    being added without that being thought about again.
+
+def test_the_basemap_is_off_until_someone_turns_it_on():
+    """Opt-in, and off by default.
+
+    Asking for the tile that covers a place tells the server serving it
+    roughly where the boat is, and that server is not ours. So no tile URL may
+    be built anywhere except inside the check that the operator said yes --
+    which is verified here by matching braces rather than by hoping an
+    indented regex lands in the right place.
     """
     src = app_source()
-    for giveaway in ("tile.openstreetmap", "{z}/{x}/{y}", "mapbox", "leaflet",
-                     "maptiler", "arcgisonline", "cartocdn", "google.com/maps"):
-        assert giveaway not in src.lower(), f"{giveaway!r} suggests a basemap crept in"
+    assert "const basemapOn = () => store.get(BASEMAP_KEY) === 'on';" in src, (
+        "the basemap must be off unless storage says 'on'"
+    )
+    assert src.count("${TILE_HOST}") == 1, "a tile URL is built in more than one place"
 
-    # Nothing is fetched from another origin either, at load or at runtime.
-    # The one fetch the app makes is the clock check, against its own files.
-    fetched = re.findall(r"fetch\(\s*[`'\"]([^`'\"]*)", src)
+    drawing = block_after(src, "function drawMap(")
+    guarded = block_after(drawing, "if (basemapOn()) {")
+    assert "${TILE_HOST}" in guarded, (
+        "the tile URL is built outside `if (basemapOn())`, so tiles would be "
+        "fetched before anyone opted in"
+    )
+
+
+def test_turning_the_basemap_on_asks_first():
+    """And the asking says what the trade is, not just 'are you sure'."""
+    m = re.search(r"^function toggleBasemap\(\) \{(.*?)^\}", app_source(), re.S | re.M)
+    assert m, "toggleBasemap not found"
+    body = m.group(1)
+    on = body.index("'on'")
+    assert "confirm(" in body and body.index("confirm(") < on, (
+        "the basemap is switched on before anything is asked"
+    )
+    assert "openstreetmap.org" in body, "the prompt should name who is being asked for tiles"
+
+
+def test_the_tiles_are_credited_when_they_are_drawn():
+    """Required by the tiles' licence whenever one is on screen."""
+    src = app_source()
+    assert "© OpenStreetMap contributors" in src or "OpenStreetMap contributors" in src
+    assert "if (drawn) {" in src, "the credit should be drawn only when a tile was"
+    assert "g.fillText(OSM_CREDIT" in src
+
+
+def test_no_mapping_library_came_with_it():
+    """The tiles are drawn onto the same canvas as everything else.
+
+    A mapping library would be a CDN dependency, which is the one thing a
+    boat cannot afford, and the app would stop being one file.
+    """
+    low = app_source().lower()
+    for giveaway in ("leaflet", "mapbox", "maplibre", "openlayers", "google.com/maps"):
+        assert giveaway not in low, f"{giveaway!r} crept in"
+
+
+def test_the_tile_server_is_the_only_outside_host():
+    """Everything else the app touches is its own.
+
+    The GoPro Labs page is a link the operator taps, not something fetched.
+    """
+    allowed = {"tile.openstreetmap.org", "gopro.github.io"}
+    hosts = set(re.findall(r"https?://([A-Za-z0-9.-]+)", app_source()))
+    assert hosts <= allowed, f"unexpected hosts: {sorted(hosts - allowed)}"
+
+    fetched = re.findall(r"fetch\(\s*[`'\"]([^`'\"]*)", app_source())
     for url in fetched:
         assert url.startswith("./"), f"fetch({url!r}) leaves this origin"
+
+
+def test_the_map_still_draws_with_no_basemap():
+    """It is an overlay on the real map, not the map itself.
+
+    The fixes, the grid, the scale bar and the distances are what answer the
+    question; the tiles are a convenience that is absent exactly where the
+    surveys are.
+    """
+    src = app_source()
     assert "there is no coastline on this" in src
+    assert "they need signal the first time at a site" in src, (
+        "a half-loaded basemap has to say so rather than looking broken"
+    )
+
+
+def test_the_shell_update_does_not_throw_the_tiles_away():
+    """Tiles are expensive to get and cheap to keep.
+
+    A site loaded with signal has to still draw months later, so publishing a
+    new version of the app must not clear them.
+    """
+    sw = (HERE / "sw.js").read_text(encoding="utf-8")
+    sweep = re.search(r"\.filter\(\(k\) => ([^)]*)\)", sw, re.S)
+    m = sweep
+    assert m, "the activate handler's cache sweep was not found"
+    assert "TILES" in m.group(1), "the sweep would delete the tile cache"
+
+
+def test_the_tile_cache_is_separate_from_the_shell():
+    sw = (HERE / "sw.js").read_text(encoding="utf-8")
+    assert re.search(r"const CACHE = '[^']+'", sw)
+    assert re.search(r"const TILES = '[^']+'", sw)
+    shell = re.search(r"const CACHE = '([^']+)'", sw).group(1)
+    tiles = re.search(r"const TILES = '([^']+)'", sw).group(1)
+    assert shell != tiles
 
 
 # ---------------------------------------------------------------- notes

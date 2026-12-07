@@ -12,7 +12,15 @@
 //
 // Bump CACHE whenever a shell file changes: the old cache is then deleted on
 // activate and the new files fetched on the next load that has service.
-const CACHE = 'ccr-field-log-v1';
+const CACHE = 'ccr-field-log-v2';
+
+// Basemap tiles, kept apart from the shell so that bumping one does not throw
+// away the other. A site whose tiles were loaded alongside the dock stays
+// readable at that site with the network off, which is the only reason the
+// basemap is worth having at all. Nothing is ever fetched into this cache
+// unless the operator has switched the basemap on.
+const TILES = 'ccr-field-log-tiles';
+const TILE_HOST = 'tile.openstreetmap.org';
 
 const SHELL = [
   './',
@@ -35,7 +43,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys
+        .filter((k) => k !== CACHE && k !== TILES)
+        .map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -43,8 +53,30 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
-  // Same-origin only: nothing else belongs in the shell cache.
-  if (new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+
+  // Tiles: cache-first and kept for good. They are requested by the page only
+  // when the basemap is on, so a worker that never sees one caches nothing.
+  // The responses are opaque -- a tile is only ever drawn, never read -- which
+  // is fine to store and fine to hand back.
+  if (url.hostname === TILE_HOST) {
+    event.respondWith(
+      caches.open(TILES).then((cache) => cache.match(req).then((hit) => hit || fetch(req)
+        .then((res) => {
+          if (res && (res.ok || res.type === 'opaque')) {
+            const copy = res.clone();
+            event.waitUntil(cache.put(req, copy));
+          }
+          return res;
+        })
+        // Offline with no tile for this square: the map draws without it.
+        .catch(() => new Response('', { status: 504 })))),
+    );
+    return;
+  }
+
+  // Everything else is the app itself, and nothing else belongs in its cache.
+  if (url.origin !== self.location.origin) return;
 
   event.respondWith(
     caches.match(req, { ignoreSearch: true }).then((hit) => {
