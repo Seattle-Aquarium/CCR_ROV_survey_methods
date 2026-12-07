@@ -216,9 +216,11 @@ under it:
 | ROV disarmed | not survey imagery | Visibility | conditions changed |
 | Off transect | not survey imagery | Other | write it below |
 
-Tapping a tag on a fresh note **saves and closes it** — two taps from the deck,
-no keyboard, because typing on a wet phone in a swell is the reason notes do not
-get written down. Free text is optional and can be added to any note afterwards.
+Tapping a tag selects it and leaves the sheet open, so the thing you tagged
+*Observation* can still be described while you remember it. **Save note** is the
+one way out. Free text stays optional — a tag on its own is a whole note, which
+matters because typing on a wet phone in a swell is the reason notes do not get
+written down at all.
 
 Notes belong to the day rather than to a transect, because the useful ones
 happen *between* transects: the ROV disarms on the way back up, something swims
@@ -247,6 +249,11 @@ are added for you, the same as the desktop program's boxes), add pauses, fill in
 target depth / altitude / speed / light / mode, write a note, or delete it. A
 retyped time keeps the position and the epoch from the original press and is
 flagged `times_edited`.
+
+Fields there write through as you type, so the row behind the sheet stays in
+step. **Save and close** keeps them. **Close without saving** — and Cancel, and
+Escape, and the back gesture — put the transect back exactly as it was opened,
+pauses added in the sheet included.
 
 ### Sites
 

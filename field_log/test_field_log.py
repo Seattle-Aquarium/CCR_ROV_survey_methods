@@ -533,6 +533,141 @@ def test_the_app_is_one_file_with_no_outside_dependencies():
     assert outside == [], f"the app would try to load {outside} with no network"
 
 
+# ------------------------------------------------- the way out of a sheet
+
+
+def test_the_transect_sheet_has_a_way_out_that_is_not_delete():
+    """It once had only Delete, and that is a trap.
+
+    The sheet's header carried the only Done button, and in dark mode it was
+    white text on a bar that was also white, so the whole header read as a
+    blank strip. What was left on screen was Delete -- the one control that
+    destroys the times. A way to keep the edits and a way to abandon them both
+    belong in the body, where the thumb already is.
+    """
+    body = block_after(app_source(), "function openSheet(row) {")
+    assert 'id="s-save"' in body, "no Save in the transect sheet"
+    assert 'id="s-cancel"' in body, "no way to leave without saving"
+    assert "Save and close" in body
+    assert "Close without saving" in body
+    # and Delete is not the first thing the thumb meets
+    assert body.index('id="s-save"') < body.index('id="s-delete"')
+
+
+def test_leaving_the_transect_sheet_without_saving_puts_it_back():
+    """Fields in there write through as they are typed.
+
+    That is deliberate -- the row behind the sheet stays in step -- but it
+    means 'close without saving' cannot just close: it has to restore. The
+    copy is taken on open, and everything that closes the sheet other than
+    Save or Delete runs it.
+    """
+    src = app_source()
+    body = block_after(src, "function openSheet(row) {")
+    assert "JSON.parse(JSON.stringify(t))" in body, "the sheet keeps no copy to restore"
+    assert "sheetRevert = () =>" in body
+
+    saver = block_after(body, "$('#s-save').addEventListener('click', () => {")
+    assert "sheetRevert = null" in saver, "Save must not undo itself on the way out"
+
+    deleter = block_after(body, "$('#s-delete').addEventListener('click', () => {")
+    assert "sheetRevert = null" in deleter, "a deleted transect must not come back"
+
+    assert "$('#sheet').addEventListener('close'" in src,         "Escape and the back gesture would then keep half-made edits"
+
+
+def test_a_tag_does_not_close_the_note_sheet():
+    """Tapping Observation used to save the note and shut the sheet.
+
+    Two taps and no keyboard, which was the point -- but it shut the sheet on
+    everyone who tapped Observation meaning to then write down what they had
+    observed, and that is most of the times anyone reaches for it. The tag
+    selects; Save note is the one way out.
+    """
+    chips = block_after(app_source(), "function paintChips() {")
+    handler = block_after(chips, "b.addEventListener('click', () => {")
+    assert "saveNote()" not in handler,         "picking a tag closes the sheet before the note can be written"
+    assert "paintChips()" in handler, "the tag must at least show as picked"
+
+
+# --------------------------------------------------------------- the theme
+
+
+def css_palettes():
+    """The light and dark variable maps, with var() references resolved."""
+    css = app_source()
+    blocks = re.findall(r":root\s*\{([^}]*)\}", css)
+    assert len(blocks) == 2, f"expected a light and a dark :root, found {len(blocks)}"
+
+    def parse(text):
+        return dict(re.findall(r"(--[a-z-]+)\s*:\s*([^;]+);", text))
+
+    light = parse(blocks[0])
+    dark = {**light, **parse(blocks[1])}
+
+    def resolved(m):
+        out = {}
+        for k, v in m.items():
+            seen = 0
+            while v.startswith("var(") and seen < 5:
+                v = m[v[4:v.index(")")]].strip()
+                seen += 1
+            out[k] = v.strip()
+        return out
+
+    return resolved(light), resolved(dark)
+
+
+def contrast(hex_a: str, hex_b: str) -> float:
+    """WCAG contrast ratio between two #rrggbb colours."""
+    def lum(h):
+        h = h.lstrip("#")
+        ch = []
+        for i in (0, 2, 4):
+            c = int(h[i:i + 2], 16) / 255
+            ch.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    a, b = lum(hex_a), lum(hex_b)
+    hi, lo = max(a, b), min(a, b)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_white_ink_never_sits_on_a_white_bar():
+    """The bug that stranded someone in the transect sheet.
+
+    One variable, --head, was doing two jobs: ink for headings on the page,
+    and the fill of bars that white text sits on. In dark mode headings go
+    white -- correct for ink, fatal for a bar, and the sheet's header and its
+    only exit vanished. The jobs are now --head and --headbg, and --headbg has
+    to stay dark enough for white text in both palettes.
+    """
+    css = app_source()
+    assert "background: var(--head);" not in css,         "--head is ink; a bar that white text sits on must use --headbg"
+
+    for name, palette in zip(("light", "dark"), css_palettes()):
+        bar = palette["--headbg"]
+        assert re.fullmatch(r"#[0-9A-Fa-f]{6}", bar), f"--headbg is {bar!r} in {name}"
+        ratio = contrast(bar, "#FFFFFF")
+        assert ratio >= 4.5,             f"white on --headbg is {ratio:.1f}:1 in {name} mode; 4.5:1 is the floor"
+
+
+def test_a_time_is_never_cut_off_on_a_phone():
+    """hh:mm:ss at arm's length is the point of the whole app.
+
+    Two time fields side by side in a dialog on a 375 px screen leave about
+    90 px for eight monospaced digits, and the start time renders as '12:3'.
+    Every grid holding a pair of time fields stacks below 520 px instead.
+    """
+    src = app_source()
+    assert "@media (max-width: 520px) { .grid2.times" in src,         "nothing stacks the time pairs on a narrow screen"
+
+    for m in re.finditer(r'class="(grid2[^"]*)"', src):
+        block = src[m.end():m.end() + 400]
+        pair = block[:block.index("</div>")] if "</div>" in block else block
+        if "timeField(" in pair:
+            assert "times" in m.group(1),                 f'a grid of time fields is missing the "times" class: {m.group(1)!r}'
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

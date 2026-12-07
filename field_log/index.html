@@ -29,6 +29,12 @@
   --bg: #FFFFFF;      --panel: var(--pumice);
   --fg: #1A1A1A;      --body: var(--stone);
   --line: #D4D4D4;    --head: var(--salish);
+  /* --head is ink on the page; --headbg is a bar that white ink sits on.
+     Two jobs, and in dark mode they part company -- headings go white while
+     bars must stay dark, or the white text vanishes into them. Keeping one
+     variable for both is what made the transect sheet's header, and its only
+     way out, invisible on a dark phone. */
+  --headbg: var(--salish);
   --action: var(--mediterranean);
   --go: #00715A;      --stop: #B3362A;    --warn: #8A5A00;
   --chip: #E6ECF4;
@@ -39,6 +45,7 @@
     --bg: var(--fathom); --panel: #0A1E36;
     --fg: #FFFFFF;       --body: #C7D3E2;
     --line: #37567F;     --head: #FFFFFF;
+    --headbg: var(--salish);
     --action: var(--seafoam);
     --go: var(--algae);  --stop: var(--coral); --warn: #F0C36B;
     --chip: #14305A;
@@ -58,10 +65,9 @@ body {
 
 /* ---- clock bar: always on screen, whichever view is open ---------- */
 #clockbar {
-  background: var(--head); color: #fff; padding: 10px 14px 12px;
+  background: var(--headbg); color: #fff; padding: 10px 14px 12px;
   display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
 }
-@media (prefers-color-scheme: dark) { #clockbar { background: var(--salish); } }
 #tc25 { font-size: clamp(30px, 11vw, 46px); font-weight: 700; letter-spacing: .5px; line-height: 1; }
 #tc25 .ff { opacity: .62; font-size: .62em; }
 #clocknote { font-size: 11.5px; opacity: .88; margin-top: 4px; }
@@ -211,6 +217,12 @@ canvas.map.tall { height: 260px; }
 .timefield input { font-size: 21px; letter-spacing: .06em; }
 .timefield button { min-height: var(--tap); padding: 0 14px; border-radius: 10px; font-weight: 700;
   border: 1.5px solid var(--action); background: var(--bg); color: var(--action); font-size: 13px; }
+/* hh:mm:ss at this size does not fit half a phone's width next to a Now
+   button -- it truncates to 12:3 and the time, the one thing in here that
+   matters, becomes unreadable. On a narrow screen the pair stacks instead.
+   Shrinking the digits would be the other way out and it is the wrong one:
+   these are read at arm's length on a wet deck. */
+@media (max-width: 520px) { .grid2.times { grid-template-columns: 1fr; } }
 .pause { border: 1.5px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
 
 /* ---- export ------------------------------------------------------ */
@@ -262,7 +274,7 @@ dialog {
   background: var(--bg); color: var(--fg); max-height: 88vh;
 }
 dialog::backdrop { background: rgba(12,35,64,.6); }
-.dhead { position: sticky; top: 0; background: var(--head); color: #fff;
+.dhead { position: sticky; top: 0; background: var(--headbg); color: #fff;
          padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; }
 .dhead b { font-size: 18px; }
 .dhead button { background: none; border: 0; color: #fff; font-size: 15px; font-weight: 700; }
@@ -449,12 +461,15 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
 
 <div id="toast" role="status"></div>
 
-<!-- transect editor -->
+<!-- transect editor. Every field writes straight through to the transect as
+     it is typed, which is what keeps the list behind the sheet honest. The
+     price is that leaving has to be able to undo it, so openSheet keeps the
+     transect as it was found and Close without saving puts it back. -->
 <dialog id="sheet">
-  <form method="dialog" class="dhead">
+  <div class="dhead">
     <b id="sheettitle">T1</b>
-    <button value="close">Done</button>
-  </form>
+    <button type="button" id="s-cancel-top">Cancel</button>
+  </div>
   <div class="dbody" id="sheetbody"></div>
 </dialog>
 
@@ -477,7 +492,7 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     <label>What happened</label>
     <div class="chips" id="n-chips"></div>
     <label for="n-text">In your own words</label>
-    <textarea id="n-text" placeholder="Optional. The tag above is enough on its own."></textarea>
+    <textarea id="n-text" placeholder="Optional."></textarea>
     <button class="big" id="n-save" type="button">Save note</button>
     <button class="big ghost" id="n-delete" type="button"
             style="border-color:var(--stop);color:var(--stop);display:none">Delete this note</button>
@@ -1072,15 +1087,27 @@ function renderSites() {
  *  The transect editor
  * ------------------------------------------------------------------ */
 
+/* Put the open transect back the way it was found. Set while the sheet is
+   open, cleared by Save and by Delete, run by anything else that closes it. */
+let sheetRevert = null;
+
 function openSheet(row) {
   if (!row) return;
   const { t } = row;
+  // A transect is plain JSON by construction -- it has to be, it is written
+  // out as surveys.json -- so a copy is this cheap and this complete.
+  const before = JSON.parse(JSON.stringify(t));
+  sheetRevert = () => {
+    for (const k of Object.keys(t)) delete t[k];
+    Object.assign(t, JSON.parse(JSON.stringify(before)));
+    save(); renderAll();
+  };
   $('#sheettitle').textContent = t.name;
   const b = $('#sheetbody');
   b.innerHTML = `
     <label for="s-name">Transect</label>
     <input id="s-name" value="${esc(t.name)}" autocapitalize="characters">
-    <div class="grid2">
+    <div class="grid2 times">
       <div>${timeField('s-start', 'Start (TC-25)', t.start?.tc)}</div>
       <div>${timeField('s-end', 'End (TC-25)', t.end?.tc)}</div>
     </div>
@@ -1105,6 +1132,8 @@ function openSheet(row) {
     <textarea id="s-notes">${esc(t.notes)}</textarea>
     <h2>Position</h2>
     <p class="hint">${posWords(t)}</p>
+    <button class="big" id="s-save" type="button">Save and close</button>
+    <button class="big ghost" id="s-cancel" type="button">Close without saving</button>
     <button class="big ghost" id="s-delete" type="button"
             style="border-color:var(--stop);color:var(--stop)">Delete ${esc(t.name)}</button>`;
   $('#s-mode').value = t.targets.mode || '';
@@ -1128,6 +1157,13 @@ function openSheet(row) {
   $('#s-addpause').addEventListener('click', () => {
     snapshot(); t.pauses.push({ start: null, end: null }); save(); renderPauses(t);
   });
+  $('#s-save').addEventListener('click', () => {
+    commit();                    // in case a field is still focused and unblurred
+    sheetRevert = null;
+    $('#sheet').close();
+    toast(`${t.name} saved.`);
+  });
+  $('#s-cancel').addEventListener('click', () => $('#sheet').close());
   $('#s-delete').addEventListener('click', () => {
     if (!confirm(`Delete ${t.name}? Its times are gone for good.`)) return;
     snapshot();
@@ -1135,6 +1171,7 @@ function openSheet(row) {
     S.sites[r.si].transects.splice(r.ti, 1);
     if (S.running && S.running.si === r.si && S.running.ti === r.ti) S.running = null;
     else if (S.running && S.running.si === r.si && S.running.ti > r.ti) S.running.ti -= 1;
+    sheetRevert = null;          // it is gone; there is nothing left to put back
     save(); renderAll(); $('#sheet').close(); toast(`${t.name} deleted.`);
   });
   $('#sheet').showModal();
@@ -1217,7 +1254,7 @@ function renderPauses(t) {
         <b style="font-size:13px;color:var(--body)">PAUSE ${i + 1}</b>
         <button type="button" class="sec" style="min-height:38px;padding:0 12px;font-size:12px;flex:0 0 auto">Remove</button>
       </div>
-      <div class="grid2">
+      <div class="grid2 times">
         <div>${timeField(`p-${i}-s`, 'From', p.start?.tc)}</div>
         <div>${timeField(`p-${i}-e`, 'To', p.end?.tc)}</div>
       </div>`;
@@ -1892,11 +1929,12 @@ function paintChips() {
     if (on) b.style.borderColor = 'var(--action)';
     b.addEventListener('click', () => {
       noteDraft.tag = noteDraft.tag === tag.id ? '' : tag.id;
-      // A brand new note with nothing typed into it is finished the moment a
-      // tag is chosen: saving it here makes the common note two taps and no
-      // keyboard, which is the difference between notes being kept and not.
-      if (!noteTarget && noteDraft.tag && !$('#n-text').value.trim()) saveNote();
-      else paintChips();
+      // Picking a tag used to save and close the note on the spot. It made the
+      // bare note two taps, but it also shut the sheet on anyone who tapped
+      // Observation meaning to then write down what they had observed -- which
+      // is most of the times anyone reaches for Observation. The tag selects
+      // and nothing more; Save note is the one way out.
+      paintChips();
     });
     host.appendChild(b);
   }
@@ -2427,6 +2465,14 @@ function bindFields() {
   $('#n-save').addEventListener('click', saveNote);
   $('#n-delete').addEventListener('click', deleteNote);
   $('#note-cancel').addEventListener('click', () => $('#notesheet').close());
+
+  // Cancel, the header's Cancel, Escape, the back gesture: everything that
+  // leaves the transect sheet other than Save puts the transect back.
+  $('#s-cancel-top').addEventListener('click', () => $('#sheet').close());
+  $('#sheet').addEventListener('close', () => {
+    if (!sheetRevert) return;
+    const put = sheetRevert; sheetRevert = null; put();
+  });
   // Wired once: the note dialog's markup is static, so wiring it on each open
   // would stack a new listener on every note of the day.
   wireTime('#n-time');
