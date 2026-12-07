@@ -1,0 +1,1577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CCR ROV field log</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Transect start and end times on the GoPro Labs TC-25 clock, with the flight's metadata, written out as surveys.json.">
+<meta name="theme-color" content="#004346" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0C2340" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Field log">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon.svg">
+<style>
+/* ------------------------------------------------------------------ *
+ * Seattle Aquarium palette -- SAQ-001 Visual ID Guidelines, p.18.
+ * The same hexes as rov_flight_ops/rov_flight_ops/brand.py, and the same
+ * accessibility rule as its theme.py: light is white/Pumice with Stone body
+ * copy and Salish/Mediterranean for headings and actions; dark is Fathom
+ * ground with white type and Algae/Seafoam accents.
+ * ------------------------------------------------------------------ */
+:root {
+  --salish: #004346;  --fathom: #0C2340;  --mediterranean: #1963B0;
+  --algae: #00C389;   --seafoam: #3CCBDA; --purple: #7A5EA8;
+  --coral: #F58674;   --pumice: #EEEEEE;  --stone: #575757;
+
+  --bg: #FFFFFF;      --panel: var(--pumice);
+  --fg: #1A1A1A;      --body: var(--stone);
+  --line: #D4D4D4;    --head: var(--salish);
+  --action: var(--mediterranean);
+  --go: #00715A;      --stop: #B3362A;    --warn: #8A5A00;
+  --chip: #E6ECF4;
+  --tap: 56px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--fathom); --panel: #0A1E36;
+    --fg: #FFFFFF;       --body: #C7D3E2;
+    --line: #37567F;     --head: #FFFFFF;
+    --action: var(--seafoam);
+    --go: var(--algae);  --stop: var(--coral); --warn: #F0C36B;
+    --chip: #14305A;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  overscroll-behavior-y: contain;
+}
+.mono { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;
+        font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; }
+
+/* ---- clock bar: always on screen, whichever view is open ---------- */
+#clockbar {
+  background: var(--head); color: #fff; padding: 10px 14px 12px;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
+}
+@media (prefers-color-scheme: dark) { #clockbar { background: var(--salish); } }
+#tc25 { font-size: clamp(30px, 11vw, 46px); font-weight: 700; letter-spacing: .5px; line-height: 1; }
+#tc25 .ff { opacity: .62; font-size: .62em; }
+#clocknote { font-size: 11.5px; opacity: .88; margin-top: 4px; }
+#clocknote.bad { color: #FFD9D2; font-weight: 600; }
+#gps {
+  text-align: right; font-size: 11.5px; line-height: 1.3;
+  padding: 6px 9px; border-radius: 9px; background: rgba(255,255,255,.14);
+}
+#gps b { display: block; font-size: 13px; }
+#gps.ok b   { color: #9BF0CE; }
+#gps.weak b { color: #FFE08A; }
+#gps.off b  { color: #FFC4BA; }
+
+/* ---- running banner ---------------------------------------------- */
+#banner {
+  display: none; align-items: center; justify-content: space-between; gap: 8px;
+  background: var(--go); color: #fff; font-weight: 700;
+  padding: 7px 14px; font-size: 14px;
+}
+body.running #banner { display: flex; }
+body.paused #banner { background: var(--warn); }
+
+/* ---- views ------------------------------------------------------- */
+main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 14px 28px; }
+.view { display: none; }
+.view.on { display: block; }
+h2 { font-size: 13px; letter-spacing: .09em; text-transform: uppercase;
+     color: var(--body); margin: 22px 0 8px; font-weight: 700; }
+h2:first-child { margin-top: 2px; }
+p.hint { font-size: 12.5px; color: var(--body); margin: 6px 0 0; }
+
+/* ---- the deck button --------------------------------------------- */
+#bigwrap { display: grid; gap: 10px; }
+#big {
+  position: relative; overflow: hidden;
+  width: 100%; min-height: 148px; border: 0; border-radius: 16px;
+  color: #fff; background: var(--go);
+  font-size: 30px; font-weight: 800; letter-spacing: .02em;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+}
+#big .sub { font-size: 14px; font-weight: 600; opacity: .9; letter-spacing: .04em; }
+body.running #big { background: var(--stop); }
+#big[disabled] { opacity: .97; }
+#big .sweep {
+  position: absolute; left: 0; bottom: 0; height: 5px; width: 0;
+  background: rgba(255,255,255,.75); transition: none;
+}
+#big[disabled] .sweep { width: 100%; transition: width 1.2s linear; }
+#row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button.sec {
+  min-height: var(--tap); border-radius: 12px; font-size: 15px; font-weight: 700;
+  background: var(--panel); color: var(--fg); border: 1.5px solid var(--line);
+}
+button.sec:disabled { opacity: .4; }
+button.sec.warnish { border-color: var(--warn); color: var(--warn); }
+
+#elapsed { text-align: center; font-size: 15px; color: var(--body); min-height: 22px; }
+#elapsed b { color: var(--fg); font-size: 17px; }
+
+/* ---- transect list ----------------------------------------------- */
+ol#list { list-style: none; margin: 10px 0 0; padding: 0; }
+ol#list li {
+  border: 1.5px solid var(--line); border-radius: 12px; margin-bottom: 8px;
+  padding: 10px 12px; background: var(--panel);
+  display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center;
+}
+ol#list li.live { border-color: var(--go); border-width: 2.5px; }
+.tname { font-size: 19px; font-weight: 800; color: var(--head); }
+@media (prefers-color-scheme: dark) { .tname { color: var(--seafoam); } }
+.ttimes { font-size: 16px; }
+.tmeta { grid-column: 2 / 4; font-size: 12px; color: var(--body); }
+.tgo { background: none; border: 0; color: var(--action); font-size: 13px; font-weight: 700;
+       padding: 8px 2px 8px 10px; }
+.flag { color: var(--stop); font-weight: 700; }
+
+/* ---- forms ------------------------------------------------------- */
+label { display: block; font-size: 12px; font-weight: 700; color: var(--body);
+        letter-spacing: .04em; text-transform: uppercase; margin: 12px 0 4px; }
+input, select, textarea {
+  width: 100%; min-height: var(--tap); padding: 10px 12px; font-size: 17px;
+  color: var(--fg); background: var(--bg);
+  border: 1.5px solid var(--line); border-radius: 10px;
+}
+textarea { min-height: 84px; resize: vertical; font-size: 16px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
+.seg { display: flex; gap: 8px; }
+.seg button {
+  flex: 1; min-height: var(--tap); border-radius: 10px; font-size: 16px; font-weight: 700;
+  background: var(--bg); color: var(--fg); border: 1.5px solid var(--line);
+}
+.seg button[aria-pressed="true"] { background: var(--chip); border-color: var(--action); color: var(--action); }
+.checks { display: grid; gap: 2px; }
+.checks label {
+  display: flex; align-items: center; gap: 12px; margin: 0; min-height: 48px;
+  text-transform: none; letter-spacing: 0; font-size: 15px; font-weight: 500; color: var(--fg);
+  border-bottom: 1px solid var(--line);
+}
+.checks input[type=checkbox] { width: 26px; height: 26px; min-height: 0; flex: 0 0 26px; }
+
+/* ---- time editor ------------------------------------------------- */
+.timefield { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.timefield input { font-size: 21px; letter-spacing: .06em; }
+.timefield button { min-height: var(--tap); padding: 0 14px; border-radius: 10px; font-weight: 700;
+  border: 1.5px solid var(--action); background: var(--bg); color: var(--action); font-size: 13px; }
+.pause { border: 1.5px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+
+/* ---- export ------------------------------------------------------ */
+.issues { margin: 10px 0 0; padding: 0; list-style: none; }
+.issues li { font-size: 13.5px; padding: 8px 10px; border-radius: 8px; margin-bottom: 6px;
+             background: var(--panel); border-left: 4px solid var(--stop); }
+.issues li.ok { border-left-color: var(--go); }
+button.big {
+  width: 100%; min-height: 62px; border: 0; border-radius: 12px; margin-top: 10px;
+  background: var(--action); color: #fff; font-size: 18px; font-weight: 800;
+}
+@media (prefers-color-scheme: dark) { button.big { color: var(--fathom); } }
+button.big.ghost { background: var(--bg); color: var(--action); border: 2px solid var(--action); }
+pre#json {
+  margin-top: 12px; padding: 10px; background: var(--panel); border-radius: 8px;
+  font-size: 11px; max-height: 260px; overflow: auto; white-space: pre; color: var(--body);
+}
+
+/* ---- tab bar ----------------------------------------------------- */
+nav {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  border-top: 1.5px solid var(--line); background: var(--bg);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+nav button {
+  border: 0; background: none; color: var(--body); min-height: 58px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+}
+nav button .dot { width: 22px; height: 3px; border-radius: 2px; background: transparent; }
+nav button[aria-current="page"] { color: var(--action); }
+nav button[aria-current="page"] .dot { background: var(--action); }
+nav button .badge { font-size: 10px; }
+
+/* ---- toast / sheet ----------------------------------------------- */
+#toast {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 40;
+  background: var(--fathom); color: #fff; padding: 11px 16px; border-radius: 10px;
+  font-size: 14px; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.3);
+  max-width: 88vw; text-align: center; opacity: 0; pointer-events: none;
+  transition: opacity .18s;
+}
+#toast.on { opacity: 1; }
+#toast button { background: none; border: 0; color: var(--seafoam); font-weight: 800;
+                font-size: 14px; margin-left: 12px; text-decoration: underline; }
+dialog {
+  width: min(560px, 94vw); border: 0; border-radius: 14px; padding: 0;
+  background: var(--bg); color: var(--fg); max-height: 88vh;
+}
+dialog::backdrop { background: rgba(12,35,64,.6); }
+.dhead { position: sticky; top: 0; background: var(--head); color: #fff;
+         padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; }
+.dhead b { font-size: 18px; }
+.dhead button { background: none; border: 0; color: #fff; font-size: 15px; font-weight: 700; }
+.dbody { padding: 4px 14px 16px; overflow-y: auto; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+
+<header id="clockbar">
+  <div>
+    <div id="tc25" class="mono" aria-live="off"><span id="tc25hms">--:--:--</span><span class="ff" id="tc25ff">:--</span></div>
+    <div id="clocknote">phone clock</div>
+  </div>
+  <div id="gps" class="off" aria-live="off"><b>no fix</b><span id="gpsage"></span></div>
+</header>
+
+<div id="banner">
+  <span id="bannertext">on transect</span>
+  <span id="bannerclock" class="mono">0:00</span>
+</div>
+
+<main>
+
+  <!-- ============================ DECK ============================ -->
+  <section class="view on" id="v-deck" aria-label="Deck">
+    <div id="bigwrap">
+      <button id="big" type="button">
+        <span id="biglabel">START T1</span>
+        <span class="sub" id="bigsub">tap at the transect's first frame</span>
+        <span class="sweep"></span>
+      </button>
+      <div id="elapsed"></div>
+      <div id="row2">
+        <button class="sec warnish" id="btn-pause" type="button" disabled>Pause</button>
+        <button class="sec" id="btn-undo" type="button" disabled>Undo last</button>
+      </div>
+    </div>
+
+    <h2>Today <span id="sitechip" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h2>
+    <ol id="list"></ol>
+    <p class="hint" id="deckhint"></p>
+  </section>
+
+  <!-- =========================== FLIGHT =========================== -->
+  <section class="view" id="v-flight" aria-label="Flight">
+    <h2>Flight</h2>
+    <label for="f-date">Date</label>
+    <input type="date" id="f-date">
+    <div class="grid2">
+      <div>
+        <label for="f-project">Project</label>
+        <input id="f-project" list="l-project" autocapitalize="words" placeholder="Port of Seattle">
+        <datalist id="l-project"></datalist>
+      </div>
+      <div>
+        <label for="f-site">Site</label>
+        <input id="f-site" list="l-site" autocapitalize="words" placeholder="Site name">
+        <datalist id="l-site"></datalist>
+      </div>
+    </div>
+
+    <label>Vehicle</label>
+    <div class="seg" id="f-vehicle" role="group" aria-label="Vehicle">
+      <button type="button" data-v="Nereo">Nereo</button>
+      <button type="button" data-v="Lutris">Lutris</button>
+    </div>
+
+    <div class="grid2">
+      <div>
+        <label for="f-vessel">Vessel</label>
+        <input id="f-vessel" autocapitalize="words">
+      </div>
+      <div>
+        <label for="f-lead">Data entry lead</label>
+        <input id="f-lead" autocapitalize="words">
+      </div>
+    </div>
+    <label for="f-personnel">Personnel</label>
+    <input id="f-personnel" autocapitalize="words">
+
+    <h2>Software</h2>
+    <div class="grid3">
+      <div><label for="f-ardusub">ArduSub</label><input id="f-ardusub" inputmode="decimal"></div>
+      <div><label for="f-blueos">BlueOS</label><input id="f-blueos" inputmode="decimal"></div>
+      <div><label for="f-cockpit">Cockpit</label><input id="f-cockpit" inputmode="decimal"></div>
+    </div>
+
+    <h2>Clock</h2>
+    <p class="hint">
+      The transect times below are this phone's clock, shown as TC-25 exactly as the
+      GoPro Labs precision-time page shows it. They line up with the cameras only if the
+      cameras were synced from <em>this</em> phone. Sync them here, then tap
+      <b>Cameras synced</b>.
+    </p>
+    <button class="big ghost" id="btn-labs" type="button">Open GoPro Labs precision time</button>
+    <button class="big" id="btn-synced" type="button">Cameras synced &mdash; now</button>
+    <p class="hint" id="syncnote">Not recorded yet.</p>
+    <label for="f-tz">Timezone</label>
+    <input id="f-tz" readonly>
+    <button class="sec" id="btn-clockcheck" type="button" style="margin-top:10px">Check this clock against a time server</button>
+
+    <h2>Pre-flight</h2>
+    <div class="checks" id="pre"></div>
+    <h2>Post-flight</h2>
+    <div class="checks" id="post"></div>
+  </section>
+
+  <!-- =========================== SITES ============================ -->
+  <section class="view" id="v-sites" aria-label="Sites">
+    <h2>Sites logged today</h2>
+    <p class="hint">
+      A day can take in more than one site. Adding a site starts a new block of
+      transects; the numbering carries on, because imagery downstream is filed by
+      transect name alone and two sites must never both have a T1.
+    </p>
+    <ol id="sitelist" style="list-style:none;padding:0;margin:10px 0 0"></ol>
+    <button class="big ghost" id="btn-addsite" type="button">Add another site</button>
+  </section>
+
+  <!-- =========================== EXPORT =========================== -->
+  <section class="view" id="v-export" aria-label="Export">
+    <h2>Checks</h2>
+    <ul class="issues" id="issues"></ul>
+    <h2>Write it out</h2>
+    <p class="hint">
+      <b>surveys.json</b> drops straight into the flight folder &mdash; it is the file
+      ROV Flight Operations and ROV Imagery Processing read. The spreadsheet row is for
+      the team's flight log.
+    </p>
+    <button class="big" id="btn-share" type="button">Share surveys.json</button>
+    <button class="big ghost" id="btn-download" type="button">Download surveys.json</button>
+    <button class="big ghost" id="btn-copy" type="button">Copy the JSON</button>
+    <button class="big ghost" id="btn-csv" type="button">Copy a spreadsheet row per transect</button>
+    <h2>What will be written</h2>
+    <pre id="json" class="mono"></pre>
+    <h2>Day</h2>
+    <button class="big ghost" id="btn-reset" type="button" style="border-color:var(--stop);color:var(--stop)">
+      Clear the day and start fresh
+    </button>
+    <p class="hint">Nothing here leaves the phone until you share or download it.</p>
+  </section>
+
+</main>
+
+<nav aria-label="Views">
+  <button type="button" data-view="deck" aria-current="page"><span class="dot"></span>Deck</button>
+  <button type="button" data-view="flight"><span class="dot"></span>Flight</button>
+  <button type="button" data-view="sites"><span class="dot"></span>Sites</button>
+  <button type="button" data-view="export"><span class="dot"></span>Export</button>
+</nav>
+
+<div id="toast" role="status"></div>
+
+<!-- transect editor -->
+<dialog id="sheet">
+  <form method="dialog" class="dhead">
+    <b id="sheettitle">T1</b>
+    <button value="close">Done</button>
+  </form>
+  <div class="dbody" id="sheetbody"></div>
+</dialog>
+
+<script>
+'use strict';
+/* =====================================================================
+ * CCR ROV field log
+ *
+ * The day-of record for an ROV survey, kept on a phone on deck instead of
+ * on paper, and written out as the surveys.json the rest of the pipeline
+ * already reads.
+ *
+ * Why a phone at all. The transect times are the hinge of everything
+ * downstream: imagery is filed by them, video is trimmed to them, telemetry
+ * is cut to them. Until now they were read off the GoPro Labs TC-25 clock on
+ * the laptop, written on a slate by hand, and typed into ROV Flight
+ * Operations after the flight -- a handwriting step and a typing step, both
+ * of which can go wrong invisibly. Pressing a button at the moment the
+ * transect starts removes both.
+ *
+ * The clock. There is exactly one thing to get right here, and it is not the
+ * software. The GoPro Labs precision-time page does not fetch the time from
+ * the internet: it reads the clock of the device showing the page and sets
+ * the camera to that. So the camera's timecode is only as good as the clock
+ * of whatever synced it, and a time logged on a second device is only
+ * comparable if that device agrees with the first. Two phones in two pockets
+ * can easily be several seconds apart, and nothing downstream could tell.
+ *
+ * The app therefore does not try to be clever about time. It computes TC-25
+ * from this device's clock by exactly the formula in
+ * rov_flight_ops/rov_flight_ops/tc25.py, and asks that the cameras be synced
+ * from this same device -- there is a button for the Labs page on the Flight
+ * view. One clock in the chain, by construction. "Cameras synced" records
+ * when that happened so drift since is visible, and the clock check gives a
+ * rough read on the clock itself when there is service. TC-25 is never
+ * corrected by that check, for the same reason the desktop program does not
+ * correct it: the cameras were set from the uncorrected clock.
+ * ===================================================================== */
+
+const APP_VERSION = '0.1.0';
+const STORE_KEY = 'ccr-field-log/day';
+const UNDO_KEY = 'ccr-field-log/undo';
+const SEEN_KEY = 'ccr-field-log/seen';
+const PRESS_LOCK_MS = 1200;      // see onBig()
+const LATE_FIX_WINDOW_MS = 30000;
+const LABS_URL = 'https://gopro.github.io/labs/control/precisiontime/';
+
+const PRE = [
+  'Clean GoPros', 'Sync GoPros', 'TC25 open', 'Create flight folder',
+  'Open software', 'Point to flight folder', 'Clean the Pi', 'Feed GPS to DVL',
+  'Power DVL', 'Arm ROV', 'Confirm monitoring', 'Cameras recording',
+];
+const POST = [
+  'Turn off cameras', 'Disarm ROV', 'Stop monitoring', 'Close Cockpit',
+  'Disable DVL', 'Logs to flights folder', 'Flight folder to SSD',
+];
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+/* ------------------------------------------------------------------ *
+ *  Storage
+ *
+ *  Every read and write goes through here, because localStorage does not
+ *  merely return null when it is unavailable -- it throws. Safari in private
+ *  browsing, a webview with site data switched off and an opaque origin all
+ *  raise SecurityError on the first touch, and an unguarded `getItem` inside
+ *  a render takes the whole screen down. That is a bad failure anywhere and
+ *  an unacceptable one on a boat, so the day falls back to memory and the
+ *  operator is told once, loudly, that it will not survive a reload.
+ * ------------------------------------------------------------------ */
+const memStore = Object.create(null);
+let storageWorks = true;
+const store = {
+  get(k) {
+    try { return localStorage.getItem(k); }
+    catch { storageWorks = false; return k in memStore ? memStore[k] : null; }
+  },
+  set(k, v) {
+    try { localStorage.setItem(k, v); return true; }
+    catch { storageWorks = false; memStore[k] = v; return false; }
+  },
+  del(k) {
+    try { localStorage.removeItem(k); } catch { storageWorks = false; }
+    delete memStore[k];
+  },
+};
+
+/* ------------------------------------------------------------------ *
+ *  TC-25
+ * ------------------------------------------------------------------ */
+
+/** Frame number within the second, at 25 frames a second.
+ *  trunc(ms x 25 / 1000) -- the same truncation as tc25.py's
+ *  `int(t.microsecond / 1000 * 25 / 1000)`, and as the Labs page itself.
+ *  Truncated, not rounded: the display shows the frame that has begun. */
+const frameOf = (ms) => Math.floor(ms * 25 / 1000);
+
+/** 'HH:MM:SS:FF', local time, as the Labs page shows it. */
+function tc25(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}:${p(frameOf(d.getMilliseconds()))}`;
+}
+
+/** 'hh:mm:ss' -- what goes in surveys.json. The seconds field is the one on
+ *  the display at the moment of the press, so it truncates with it. */
+function hhmmss(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+const SECONDS_PER_DAY = 86400;
+
+/** 'hh:mm:ss' (or 'hh:mm:ss:ff') to seconds since local midnight, or null. */
+function parseHhmmss(text) {
+  const m = /^\s*(\d{1,2})\s*[:.]\s*(\d{1,2})\s*[:.]\s*(\d{1,2})(?:[:.](\d{1,3}))?\s*$/.exec(String(text ?? ''));
+  if (!m) return null;
+  const h = +m[1], mi = +m[2], s = +m[3];
+  if (h > 23 || mi > 59 || s > 59) return null;
+  return h * 3600 + mi * 60 + s;
+}
+
+const fmtDur = (s) => {
+  s = Math.max(0, Math.round(s));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+};
+const fmtMin = (s) => `${(s / 60).toFixed(1)} min`;
+
+/* ------------------------------------------------------------------ *
+ *  State
+ * ------------------------------------------------------------------ */
+
+const todayISO = () => {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
+function blankDay() {
+  return {
+    version: 1,
+    date: todayISO(),
+    timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'America/Los_Angeles',
+    project: '', vessel: '', lead: '', personnel: '', vehicle: '',
+    device_label: '',
+    versions: { ardusub: '', blueos: '', cockpit: '' },
+    synced_at: null,
+    clock_check: null,
+    pre: {}, post: {},
+    sites: [{ name: '', transects: [] }],
+    active: 0,
+    running: null,
+  };
+}
+
+let S = load();
+let lastFix = null;          // the running GNSS fix
+let pendingFix = [];         // stamps still waiting for a position
+let pressLockUntil = 0;
+
+function load() {
+  try {
+    const raw = store.get(STORE_KEY);
+    if (!raw) return blankDay();
+    const d = JSON.parse(raw);
+    if (!d || d.version !== 1 || !Array.isArray(d.sites)) return blankDay();
+    return normalise(Object.assign(blankDay(), d));
+  } catch { return blankDay(); }
+}
+
+/** Fill in anything a day stored by an older build is missing.
+ *
+ *  The alternative is a render that throws halfway through on a field phone
+ *  that has a dive's worth of times in it, which is the worst moment this
+ *  code could possibly fail. Every field the renderers touch is given a
+ *  value here, so a day written by any build opens. */
+function normalise(d) {
+  const blank = blankDay();
+  d.versions = Object.assign({}, blank.versions, d.versions || {});
+  d.pre = d.pre || {};
+  d.post = d.post || {};
+  for (const key of ['project', 'vessel', 'lead', 'personnel', 'vehicle', 'device_label']) {
+    if (typeof d[key] !== 'string') d[key] = '';
+  }
+  if (!d.sites.length) d.sites = blank.sites;
+  d.sites.forEach((site_) => {
+    if (typeof site_.name !== 'string') site_.name = '';
+    if (!Array.isArray(site_.transects)) site_.transects = [];
+    site_.transects.forEach((t) => {
+      t.targets = Object.assign(
+        { depth_m: '', altitude_m: '', speed_ms: '', light_pct: '', mode: '' }, t.targets || {});
+      if (!Array.isArray(t.pauses)) t.pauses = [];
+      if (typeof t.notes !== 'string') t.notes = '';
+      if (typeof t.name !== 'string') t.name = 'T?';
+    });
+  });
+  if (!(d.active >= 0 && d.active < d.sites.length)) d.active = 0;
+  if (d.running && !(d.sites[d.running.si]?.transects[d.running.ti])) d.running = null;
+  return d;
+}
+
+/** Written on every change, not on a timer: a phone that dies mid-dive must
+ *  lose nothing, and the day's whole record is a few kilobytes. */
+function save() {
+  store.set(STORE_KEY, JSON.stringify(S));
+}
+
+function snapshot() {
+  store.set(UNDO_KEY, JSON.stringify(S));
+  $('#btn-undo').disabled = false;
+}
+
+function undo() {
+  const raw = store.get(UNDO_KEY);
+  if (!raw) return;
+  try { S = Object.assign(blankDay(), JSON.parse(raw)); } catch { return; }
+  S = normalise(S);
+  store.del(UNDO_KEY);
+  save(); renderAll();
+  $('#btn-undo').disabled = true;
+  toast('Put back.');
+}
+
+const site = () => S.sites[S.active] || S.sites[0];
+const allTransects = () => S.sites.flatMap((s, si) => s.transects.map((t, ti) => ({ t, si, ti })));
+const runningT = () => (S.running ? (S.sites[S.running.si]?.transects[S.running.ti] ?? null) : null);
+
+/** The next transect name. Numbering runs across sites, not within one:
+ *  imagery is filed by transect name alone, so two sites on the same day
+ *  must never both produce a T1. */
+function nextName() {
+  let n = 0;
+  for (const { t } of allTransects()) {
+    const m = /^T(\d+)$/.exec(t.name || '');
+    if (m) n = Math.max(n, +m[1]);
+  }
+  return `T${n + 1}`;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Position
+ * ------------------------------------------------------------------ */
+
+/** A stamp: the instant of the press, and where the phone was.
+ *  The time is taken first and never waits on the fix -- a GNSS read that
+ *  takes two seconds must not put two seconds into the transect time. */
+function stamp(ms) {
+  const d = new Date(ms);
+  const st = { epoch_ms: ms, tc: hhmmss(d), tc25: tc25(d), position: positionAt(ms) };
+  if (!st.position) pendingFix.push(st);
+  return st;
+}
+
+function positionAt(ms) {
+  if (!lastFix) return null;
+  const age = (ms - lastFix.received_ms) / 1000;
+  if (age > 120) return null;      // older than two minutes is not where we are
+  return {
+    lat: round(lastFix.lat, 7), lon: round(lastFix.lon, 7),
+    accuracy_m: lastFix.accuracy == null ? null : round(lastFix.accuracy, 1),
+    altitude_m: lastFix.altitude == null ? null : round(lastFix.altitude, 1),
+    fix_age_s: round(age, 1),
+    source: 'phone-gnss',
+  };
+}
+
+const round = (v, n) => (v == null ? null : Math.round(v * 10 ** n) / 10 ** n);
+
+function startGeo() {
+  if (!navigator.geolocation) { paintGps(); return; }
+  navigator.geolocation.watchPosition(
+    (p) => {
+      lastFix = {
+        lat: p.coords.latitude, lon: p.coords.longitude,
+        accuracy: p.coords.accuracy, altitude: p.coords.altitude,
+        received_ms: Date.now(),
+      };
+      // Fill in any press that had no fix at the time, so a transect started
+      // before the first lock is still placed -- with its true lag recorded.
+      if (pendingFix.length) {
+        const now = Date.now();
+        pendingFix = pendingFix.filter((st) => {
+          if (now - st.epoch_ms > LATE_FIX_WINDOW_MS) return false;
+          st.position = Object.assign(positionAt(now) || {}, {
+            fix_age_s: round((now - st.epoch_ms) / 1000, 1), late: true,
+          });
+          return false;
+        });
+        save(); renderList();
+      }
+      paintGps();
+    },
+    () => { lastFix = null; paintGps(); },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
+  );
+}
+
+function paintGps() {
+  const el = $('#gps');
+  if (!lastFix) {
+    el.className = 'off';
+    el.innerHTML = '<b>no fix</b><span id="gpsage">position left blank</span>';
+    return;
+  }
+  const age = (Date.now() - lastFix.received_ms) / 1000;
+  const acc = lastFix.accuracy == null ? NaN : lastFix.accuracy;
+  const good = acc <= 15 && age < 20;
+  el.className = good ? 'ok' : 'weak';
+  el.innerHTML = `<b>&plusmn;${Number.isFinite(acc) ? acc.toFixed(0) : '?'} m</b>`
+    + `<span id="gpsage">${age < 3 ? 'now' : `${Math.round(age)} s ago`}</span>`;
+}
+
+/* ------------------------------------------------------------------ *
+ *  The deck button
+ * ------------------------------------------------------------------ */
+
+/** Start, or end, the transect.
+ *
+ *  The press is locked for a moment afterwards. The button changes meaning
+ *  the instant it is tapped -- START becomes END -- so on a moving deck a
+ *  double tap would otherwise open a transect and immediately close it, and
+ *  the operator would be looking at a one-frame transect with no idea why.
+ *  The lock is visible as a sweep across the bottom of the button rather
+ *  than silent, so nothing feels broken while it is on. */
+function onBig() {
+  const now = Date.now();
+  if (now < pressLockUntil) return;
+  pressLockUntil = now + PRESS_LOCK_MS;
+  $('#big').disabled = true;
+  setTimeout(() => { $('#big').disabled = false; paintBig(); }, PRESS_LOCK_MS);
+
+  snapshot();
+  const r = runningT();
+  if (!r) {
+    if (!site().transects) site().transects = [];
+    site().transects.push({
+      name: nextName(), start: stamp(now), end: null, pauses: [],
+      targets: { depth_m: '', altitude_m: '', speed_ms: '', light_pct: '', mode: '' },
+      notes: '',
+    });
+    S.running = { si: S.active, ti: site().transects.length - 1 };
+    buzz(40);
+    toast(`${runningT().name} started ${runningT().start.tc}`);
+  } else {
+    // An open pause closes with the transect: the vehicle is up, whatever
+    // the operator forgot to tap.
+    const open = r.pauses.find((p) => !p.end);
+    if (open) open.end = stamp(now);
+    r.end = stamp(now);
+    S.running = null;
+    buzz([30, 60, 30]);
+    toast(`${r.name} ended ${r.end.tc} \u00b7 ${fmtMin(durationS(r))}`, 'Targets', () => openSheet(findIdx(r)));
+  }
+  save(); renderAll();
+}
+
+function onPause() {
+  const r = runningT();
+  if (!r) return;
+  snapshot();
+  const open = r.pauses.find((p) => !p.end);
+  const now = Date.now();
+  if (open) { open.end = stamp(now); toast(`Resumed ${open.end.tc}`); }
+  else { r.pauses.push({ start: stamp(now), end: null }); toast(`Paused ${r.pauses.at(-1).start.tc}`); }
+  buzz(25);
+  save(); renderAll();
+}
+
+function buzz(pattern) {
+  try { navigator.vibrate && navigator.vibrate(pattern); } catch {}
+}
+
+/** Seconds a transect ran, allowing for one that crosses local midnight
+ *  (the pipeline reads end < start as the next day). */
+function durationS(t) {
+  if (!t.start || !t.end) return 0;
+  const a = parseHhmmss(t.start.tc), b = parseHhmmss(t.end.tc);
+  if (a == null || b == null) return 0;
+  return (b < a ? b + SECONDS_PER_DAY : b) - a;
+}
+
+function pauseSpans(t) {
+  const a = parseHhmmss(t.start?.tc);
+  if (a == null) return [];
+  const frame = (tc) => {
+    const v = parseHhmmss(tc);
+    return v == null ? null : (v < a ? v + SECONDS_PER_DAY : v);
+  };
+  const out = [];
+  for (const p of t.pauses || []) {
+    const s = frame(p.start?.tc), e = frame(p.end?.tc);
+    if (s == null || e == null) continue;
+    out.push([s, e < s ? e + SECONDS_PER_DAY : e]);
+  }
+  out.sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  for (const [s, e] of out) {
+    if (merged.length && s <= merged.at(-1)[1]) merged.at(-1)[1] = Math.max(merged.at(-1)[1], e);
+    else merged.push([s, e]);
+  }
+  return merged;
+}
+
+const pausedS = (t) => pauseSpans(t).reduce((n, [s, e]) => n + (e - s), 0);
+const activeS = (t) => durationS(t) - pausedS(t);
+
+function findIdx(t) {
+  for (const row of allTransects()) if (row.t === t) return row;
+  return null;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Rendering
+ * ------------------------------------------------------------------ */
+
+function renderAll() { paintBig(); renderList(); renderFlight(); renderSites(); renderExport(); }
+
+function paintBig() {
+  const r = runningT();
+  document.body.classList.toggle('running', !!r);
+  document.body.classList.toggle('paused', !!(r && r.pauses.some((p) => !p.end)));
+  $('#biglabel').textContent = r ? `END ${r.name}` : `START ${nextName()}`;
+  $('#bigsub').textContent = r
+    ? `started ${r.start.tc} \u00b7 tap at the last frame`
+    : "tap at the transect's first frame";
+  $('#btn-pause').disabled = !r;
+  $('#btn-pause').textContent = r && r.pauses.some((p) => !p.end) ? 'Resume' : 'Pause';
+  $('#btn-undo').disabled = !store.get(UNDO_KEY);
+  $('#sitechip').textContent = site().name ? `\u00b7 ${site().name}` : '\u00b7 site not named yet';
+}
+
+function renderList() {
+  const ol = $('#list');
+  ol.innerHTML = '';
+  const rows = allTransects();
+  if (!rows.length) {
+    $('#deckhint').textContent = 'Nothing logged yet. Name the site on the Flight view first, '
+      + 'and sync the cameras from this phone so the times line up.';
+    return;
+  }
+  $('#deckhint').textContent = '';
+  for (const { t, si, ti } of rows) {
+    const li = document.createElement('li');
+    const live = S.running && S.running.si === si && S.running.ti === ti;
+    if (live) li.className = 'live';
+    const bits = [];
+    if (t.end) bits.push(fmtMin(durationS(t)));
+    // Only once it has ended: while it runs these are both zero, and a row
+    // reading "0.0 min surveying" under a transect that is plainly running
+    // reads as the app having lost it.
+    if (t.end && (t.pauses || []).length) {
+      bits.push(`${fmtMin(activeS(t))} surveying \u00b7 ${fmtMin(pausedS(t))} paused`);
+    }
+    if (t.start?.position) {
+      bits.push(`${t.start.position.lat.toFixed(5)}, ${t.start.position.lon.toFixed(5)}`
+        + (t.start.position.late ? ' (fix came late)' : ''));
+    } else if (t.start) bits.push('no position');
+    if (S.sites.length > 1) bits.unshift(S.sites[si].name || `site ${si + 1}`);
+
+    li.innerHTML = `
+      <span class="tname">${esc(t.name)}</span>
+      <span class="ttimes mono">${esc(t.start?.tc ?? '--:--:--')} &rarr; ${esc(t.end?.tc ?? (live ? 'running' : '--:--:--'))}</span>
+      <button class="tgo" type="button">Edit</button>
+      <span class="tmeta">${esc(bits.join(' \u00b7 '))}</span>`;
+    li.querySelector('.tgo').addEventListener('click', () => openSheet({ t, si, ti }));
+    ol.appendChild(li);
+  }
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function renderFlight() {
+  $('#f-date').value = S.date;
+  $('#f-project').value = S.project;
+  $('#f-site').value = site().name;
+  $('#f-vessel').value = S.vessel;
+  $('#f-lead').value = S.lead;
+  $('#f-personnel').value = S.personnel;
+  $('#f-ardusub').value = S.versions.ardusub;
+  $('#f-blueos').value = S.versions.blueos;
+  $('#f-cockpit').value = S.versions.cockpit;
+  $('#f-tz').value = S.timezone;
+  $$('#f-vehicle button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === S.vehicle)));
+
+  if (!$('#pre').children.length) {
+    buildChecks($('#pre'), PRE, 'pre');
+    buildChecks($('#post'), POST, 'post');
+  }
+  PRE.forEach((_, i) => { $(`#pre-${i}`).checked = !!S.pre[i]; });
+  POST.forEach((_, i) => { $(`#post-${i}`).checked = !!S.post[i]; });
+
+  const note = $('#syncnote');
+  if (!S.synced_at) {
+    note.textContent = 'Not recorded yet. Until it is, nothing here says the cameras and this phone agree.';
+  } else {
+    const hrs = (Date.now() - S.synced_at.epoch_ms) / 3600000;
+    note.textContent = `Synced at ${S.synced_at.tc}, ${hrs < 1 ? `${Math.round(hrs * 60)} min` : `${hrs.toFixed(1)} h`} ago.`
+      + (hrs > 6 ? ' GoPro clocks drift -- worth re-syncing.' : '');
+  }
+}
+
+function buildChecks(host, items, key) {
+  items.forEach((text, i) => {
+    const id = `${key}-${i}`;
+    const l = document.createElement('label');
+    l.innerHTML = `<input type="checkbox" id="${id}"><span>${i + 1}. ${esc(text)}</span>`;
+    l.querySelector('input').addEventListener('change', (e) => {
+      S[key][i] = e.target.checked; save();
+    });
+    host.appendChild(l);
+  });
+}
+
+function renderSites() {
+  const ol = $('#sitelist');
+  ol.innerHTML = '';
+  S.sites.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.style.cssText = 'border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;background:var(--panel)';
+    const n = s.transects.length;
+    li.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <b style="font-size:16px">${esc(s.name || `Site ${i + 1} (unnamed)`)}</b>
+        <button class="sec" type="button" style="min-height:40px;padding:0 12px;font-size:13px;flex:0 0 auto">
+          ${i === S.active ? 'Logging here' : 'Log here'}
+        </button>
+      </div>
+      <div style="font-size:12.5px;color:var(--body);margin-top:4px">
+        ${n} transect${n === 1 ? '' : 's'}${n ? ` \u00b7 ${s.transects.map((t) => t.name).join(', ')}` : ''}
+      </div>`;
+    const b = li.querySelector('button');
+    b.disabled = i === S.active;
+    b.addEventListener('click', () => {
+      if (S.running) { toast('End the transect that is running first.'); return; }
+      S.active = i; save(); renderAll(); toast(`Logging to ${s.name || `site ${i + 1}`}.`);
+    });
+    ol.appendChild(li);
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ *  The transect editor
+ * ------------------------------------------------------------------ */
+
+function openSheet(row) {
+  if (!row) return;
+  const { t } = row;
+  $('#sheettitle').textContent = t.name;
+  const b = $('#sheetbody');
+  b.innerHTML = `
+    <label for="s-name">Transect</label>
+    <input id="s-name" value="${esc(t.name)}" autocapitalize="characters">
+    <div class="grid2">
+      <div>${timeField('s-start', 'Start (TC-25)', t.start?.tc)}</div>
+      <div>${timeField('s-end', 'End (TC-25)', t.end?.tc)}</div>
+    </div>
+    <div id="s-pauses"></div>
+    <button class="sec" id="s-addpause" type="button" style="margin-top:8px">+ Add pause</button>
+    <h2>Targets</h2>
+    <div class="grid3">
+      <div><label for="s-depth">Depth m</label><input id="s-depth" inputmode="decimal" value="${esc(t.targets.depth_m)}"></div>
+      <div><label for="s-alt">Alt m</label><input id="s-alt" inputmode="decimal" value="${esc(t.targets.altitude_m)}"></div>
+      <div><label for="s-speed">Speed m/s</label><input id="s-speed" inputmode="decimal" value="${esc(t.targets.speed_ms)}"></div>
+    </div>
+    <div class="grid2">
+      <div><label for="s-light">Light %</label><input id="s-light" inputmode="numeric" value="${esc(t.targets.light_pct)}"></div>
+      <div><label for="s-mode">Mode</label>
+        <select id="s-mode">
+          <option value=""></option>
+          <option value="alt-hold">alt-hold</option>
+          <option value="manual">manual</option>
+        </select></div>
+    </div>
+    <label for="s-notes">Notes</label>
+    <textarea id="s-notes">${esc(t.notes)}</textarea>
+    <h2>Position</h2>
+    <p class="hint">${posWords(t)}</p>
+    <button class="big ghost" id="s-delete" type="button"
+            style="border-color:var(--stop);color:var(--stop)">Delete ${esc(t.name)}</button>`;
+  $('#s-mode').value = t.targets.mode || '';
+
+  const commit = () => {
+    const nm = $('#s-name').value.trim().toUpperCase();
+    if (nm) t.name = nm;
+    setTc(t, 'start', $('#s-start').value);
+    setTc(t, 'end', $('#s-end').value);
+    t.targets = {
+      depth_m: $('#s-depth').value.trim(), altitude_m: $('#s-alt').value.trim(),
+      speed_ms: $('#s-speed').value.trim(), light_pct: $('#s-light').value.trim(),
+      mode: $('#s-mode').value,
+    };
+    t.notes = $('#s-notes').value;
+    save(); renderAll();
+  };
+  b.querySelectorAll('input,select,textarea').forEach((el) => el.addEventListener('change', commit));
+  wireTime('#s-start'); wireTime('#s-end');
+  renderPauses(t);
+  $('#s-addpause').addEventListener('click', () => {
+    snapshot(); t.pauses.push({ start: null, end: null }); save(); renderPauses(t);
+  });
+  $('#s-delete').addEventListener('click', () => {
+    if (!confirm(`Delete ${t.name}? Its times are gone for good.`)) return;
+    snapshot();
+    const r = findIdx(t);
+    S.sites[r.si].transects.splice(r.ti, 1);
+    if (S.running && S.running.si === r.si && S.running.ti === r.ti) S.running = null;
+    else if (S.running && S.running.si === r.si && S.running.ti > r.ti) S.running.ti -= 1;
+    save(); renderAll(); $('#sheet').close(); toast(`${t.name} deleted.`);
+  });
+  $('#sheet').showModal();
+}
+
+function posWords(t) {
+  const one = (label, p) => {
+    if (!p) return `${label}: no position recorded.`;
+    return `${label}: ${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`
+      + (p.accuracy_m != null ? ` (\u00b1${p.accuracy_m} m` : ' (')
+      + `, fix ${p.fix_age_s} s ${p.late ? 'after' : 'before'} the press).`;
+  };
+  return `${one('Start', t.start?.position)} ${t.end ? one('End', t.end?.position) : ''}`;
+}
+
+function timeField(id, label, value) {
+  return `<label for="${id}">${label}</label>
+    <div class="timefield">
+      <input id="${id}" class="mono" inputmode="numeric" autocomplete="off"
+             placeholder="hh:mm:ss" value="${esc(value ?? '')}">
+      <button type="button" data-now="${id}">Now</button>
+    </div>`;
+}
+
+/** Six digits, the colons added for you -- the same convention as the
+ *  desktop program's transect boxes, so a time read off a slate types the
+ *  same way in both. */
+function wireTime(sel) {
+  const el = $(sel);
+  // Tapping a filled box selects it, so the next six digits replace the time
+  // rather than being dropped. Without this, correcting a time means deleting
+  // eight characters first with a thumb on a moving boat -- and since the box
+  // stops at six digits, typing into a full one simply does nothing, which
+  // reads as the field being broken.
+  el.addEventListener('focus', () => { try { el.select(); } catch { /* ignore */ } });
+  el.addEventListener('input', () => {
+    const digits = el.value.replace(/\D/g, '').slice(0, 6);
+    const parts = [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 6)].filter((p) => p.length);
+    el.value = parts.join(':');
+  });
+  const btn = document.querySelector(`[data-now="${el.id}"]`);
+  if (btn) {
+    btn.addEventListener('click', () => {
+      el.value = hhmmss(new Date());
+      el.dispatchEvent(new Event('change'));
+    });
+  }
+}
+
+/** Retype a time without losing what else the stamp knows. The epoch and the
+ *  position came from the press; a corrected clock reading does not make them
+ *  wrong, so they are kept and the correction is flagged. */
+function setTc(t, which, text) {
+  const v = String(text || '').trim();
+  const cur = t[which];
+  if (!v) {
+    if (which === 'end') { t.end = null; if (!S.running) S.running = findIdx(t) ? { si: findIdx(t).si, ti: findIdx(t).ti } : null; }
+    return;
+  }
+  if (parseHhmmss(v) == null) { toast(`${v} is not hh:mm:ss -- left as it was.`); return; }
+  if (cur && cur.tc === v) return;
+  snapshot();
+  if (cur) {
+    t[which] = Object.assign({}, cur, { tc: v, tc25: `${v}:00`, edited: true, typed_tc: v });
+  } else {
+    t[which] = { epoch_ms: null, tc: v, tc25: `${v}:00`, position: null, edited: true, typed_tc: v };
+  }
+  if (which === 'end' && S.running && findIdx(t)
+      && S.running.si === findIdx(t).si && S.running.ti === findIdx(t).ti) S.running = null;
+}
+
+function renderPauses(t) {
+  const host = $('#s-pauses');
+  host.innerHTML = '';
+  (t.pauses || []).forEach((p, i) => {
+    const d = document.createElement('div');
+    d.className = 'pause';
+    d.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b style="font-size:13px;color:var(--body)">PAUSE ${i + 1}</b>
+        <button type="button" class="sec" style="min-height:38px;padding:0 12px;font-size:12px;flex:0 0 auto">Remove</button>
+      </div>
+      <div class="grid2">
+        <div>${timeField(`p-${i}-s`, 'From', p.start?.tc)}</div>
+        <div>${timeField(`p-${i}-e`, 'To', p.end?.tc)}</div>
+      </div>`;
+    host.appendChild(d);
+    wireTime(`#p-${i}-s`); wireTime(`#p-${i}-e`);
+    const push = () => {
+      const a = $(`#p-${i}-s`).value.trim(), b = $(`#p-${i}-e`).value.trim();
+      p.start = a ? Object.assign({}, p.start || {}, { tc: a }) : null;
+      p.end = b ? Object.assign({}, p.end || {}, { tc: b }) : null;
+      save(); renderList(); renderExport();
+    };
+    $(`#p-${i}-s`).addEventListener('change', push);
+    $(`#p-${i}-e`).addEventListener('change', push);
+    d.querySelector('.sec').addEventListener('click', () => {
+      snapshot(); t.pauses.splice(i, 1); save(); renderPauses(t); renderAll();
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ *  Checks
+ *
+ *  These mirror Site.validate and Transect.validate in
+ *  rov_imagery_processing/rov_imagery_processing/survey.py. That module is
+ *  the authority and checks again when the file is opened; the point of
+ *  repeating them here is that the deck is the only place where the mistake
+ *  can still be fixed from memory. A transect found to be wrong a week later
+ *  is guesswork.
+ * ------------------------------------------------------------------ */
+
+/** Each entry is {level, text}: 'error' is something survey.py will refuse
+ *  or something that would quietly file imagery wrongly; 'note' is worth
+ *  knowing before the boat comes in but does not stop the file being used. */
+function problems() {
+  const out = [];
+  const err = (t) => out.push({ level: 'error', text: t });
+  const note = (t) => out.push({ level: 'note', text: t });
+
+  if (!S.date) err('No date.');
+  if (!S.project.trim()) err('No project.');
+
+  const names = new Map();
+  S.sites.forEach((s, si) => {
+    const where = s.name || `site ${si + 1}`;
+    if (!s.name.trim()) err(`Site ${si + 1} has no name.`);
+    if (!s.transects.length) { err(`${where} has no transects.`); return; }
+
+    s.transects.forEach((t) => {
+      names.set(t.name, (names.get(t.name) || []).concat(where));
+      const a = parseHhmmss(t.start?.tc), b = parseHhmmss(t.end?.tc);
+      if (a == null) { err(`${t.name} has no start time.`); return; }
+      if (b == null) { err(`${t.name} has no end time${S.running ? ' -- still running?' : ''}.`); return; }
+      const d = durationS(t);
+      if (d <= 0) err(`${t.name}: the end is not after the start.`);
+      else if (d > 4 * 3600) err(`${t.name} is ${(d / 3600).toFixed(1)} h long -- check the times.`);
+      else if (d < 60) note(`${t.name} is only ${fmtDur(d)} long -- a stray press?`);
+
+      // pauses: forwards, inside the transect, not overlapping
+      const spans = [];
+      (t.pauses || []).forEach((p, i) => {
+        const ps = parseHhmmss(p.start?.tc), pe = parseHhmmss(p.end?.tc);
+        if (ps == null || pe == null) { err(`${t.name} pause ${i + 1} is half filled in.`); return; }
+        const fs = ps < a ? ps + SECONDS_PER_DAY : ps;
+        let fe = pe < a ? pe + SECONDS_PER_DAY : pe;
+        if (fe < fs) fe += SECONDS_PER_DAY;
+        if (fe <= fs) { err(`${t.name} pause ${i + 1}: the end is not after the start.`); return; }
+        if (fs < a || fe > a + d) {
+          err(`${t.name} pause ${i + 1} (${p.start.tc}-${p.end.tc}) is not inside ${t.name} `
+            + `(${t.start.tc}-${t.end.tc}) -- typed against the wrong transect?`);
+          return;
+        }
+        spans.push([fs, fe, i + 1]);
+      });
+      spans.sort((x, y) => x[0] - y[0]);
+      for (let i = 1; i < spans.length; i += 1) {
+        if (spans[i][0] < spans[i - 1][1]) err(`${t.name}: pauses ${spans[i - 1][2]} and ${spans[i][2]} overlap.`);
+      }
+      if (spans.length && activeS(t) <= 0) err(`${t.name}: the pauses cover the whole transect.`);
+    });
+
+    // transects within a site must not overlap each other
+    const ord = s.transects
+      .filter((t) => parseHhmmss(t.start?.tc) != null && parseHhmmss(t.end?.tc) != null)
+      .map((t) => ({ t, a: parseHhmmss(t.start.tc), b: parseHhmmss(t.start.tc) + durationS(t) }))
+      .sort((x, y) => x.a - y.a);
+    for (let i = 1; i < ord.length; i += 1) {
+      if (ord[i].a < ord[i - 1].b) err(`${where}: ${ord[i - 1].t.name} and ${ord[i].t.name} overlap in time.`);
+    }
+  });
+
+  for (const [name, places] of names) {
+    if (places.length > 1) {
+      err(`${name} is used by more than one site (${places.join(', ')}). `
+        + 'Imagery is filed by transect name alone, so give each one its own name.');
+    }
+  }
+
+  if (S.running) err(`${runningT().name} is still running.`);
+  if (!S.synced_at) {
+    note('No "cameras synced" time recorded, so nothing here confirms this phone '
+      + 'and the cameras agree.');
+  } else if ((Date.now() - S.synced_at.epoch_ms) / 3600000 > 8) {
+    note('The cameras were synced more than eight hours ago -- GoPro clocks drift, '
+      + 'so check a transect against the footage.');
+  }
+  if (!S.vehicle) note('No vehicle.');
+  if (!S.personnel.trim()) note('No personnel.');
+  return out;
+}
+
+/* ------------------------------------------------------------------ *
+ *  surveys.json
+ *
+ *  The shape SurveyPlan.from_json reads: sites, each with name/project/date
+ *  and a list of transects carrying start_tc, end_tc and pauses. Everything
+ *  else below is extra, and survives on purpose -- from_json and
+ *  _transect_from ignore keys they do not know, which is what lets this app
+ *  carry the positions, the targets, the notes and the flight's own metadata
+ *  in the same file the pipeline already opens. Nothing downstream has to
+ *  change for the file to work, and nothing is thrown away.
+ * ------------------------------------------------------------------ */
+
+function num(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : s;
+}
+
+function buildPlan() {
+  const now = new Date();
+  return {
+    timezone: S.timezone,
+    sites: S.sites.map((s) => ({
+      name: s.name, project: S.project, date: S.date,
+      transects: s.transects.map((t) => ({
+        name: t.name,
+        start_tc: t.start?.tc ?? '',
+        end_tc: t.end?.tc ?? '',
+        pauses: (t.pauses || [])
+          .filter((p) => p.start?.tc && p.end?.tc)
+          .map((p) => ({ start_tc: p.start.tc, end_tc: p.end.tc })),
+        // ---- extra, ignored by survey.py, kept for whatever wants it ----
+        start_tc25: t.start?.tc25 ?? null,
+        end_tc25: t.end?.tc25 ?? null,
+        start_epoch_ms: t.start?.epoch_ms ?? null,
+        end_epoch_ms: t.end?.epoch_ms ?? null,
+        start_position: t.start?.position ?? null,
+        end_position: t.end?.position ?? null,
+        times_edited: !!(t.start?.edited || t.end?.edited) || null,
+        targets: {
+          depth_m: num(t.targets.depth_m), altitude_m: num(t.targets.altitude_m),
+          speed_ms: num(t.targets.speed_ms), light_pct: num(t.targets.light_pct),
+          mode: t.targets.mode || null,
+        },
+        notes: t.notes || '',
+      })),
+    })),
+    field_log: {
+      app: 'CCR ROV field log', app_version: APP_VERSION,
+      written_at_utc: now.toISOString(),
+      written_at_tc25: tc25(now),
+      clock: {
+        source: 'the phone that logged the transects',
+        cameras_synced_at_tc: S.synced_at?.tc ?? null,
+        cameras_synced_at_utc: S.synced_at ? new Date(S.synced_at.epoch_ms).toISOString() : null,
+        cameras_synced_from_this_device: S.synced_at ? true : null,
+        hours_since_sync: S.synced_at ? round((Date.now() - S.synced_at.epoch_ms) / 3600000, 2) : null,
+        server_offset_s: S.clock_check?.offset_s ?? null,
+        server_offset_checked_utc: S.clock_check ? new Date(S.clock_check.at).toISOString() : null,
+        server_offset_note: 'Seconds to add to this phone to get the server. '
+          + 'The times above are NOT corrected by it: the cameras were set from the uncorrected clock.',
+      },
+      vehicle: S.vehicle || null,
+      vessel: S.vessel || null,
+      personnel: S.personnel || null,
+      data_entry_lead: S.lead || null,
+      logged_on: S.device_label || null,
+      versions: {
+        ardusub: S.versions.ardusub || null,
+        blueos: S.versions.blueos || null,
+        cockpit: S.versions.cockpit || null,
+      },
+      preflight: Object.fromEntries(PRE.map((t, i) => [t, !!S.pre[i]])),
+      postflight: Object.fromEntries(POST.map((t, i) => [t, !!S.post[i]])),
+      checks_at_write: problems().map((f) => `${f.level}: ${f.text}`),
+    },
+  };
+}
+
+const planText = () => JSON.stringify(buildPlan(), null, 2);
+
+/** One tab-separated row per transect, for the team's flight-log
+ *  spreadsheet: the columns survey_log/ROV_survey_flights.csv keeps, in its
+ *  order, minus the ones only a human can fill in. */
+function csvText() {
+  const rows = [['date', 'program', 'location', 'transect', 'vehicle', 'start', 'end', 'pauses', 'note']];
+  for (const { t, si } of allTransects()) {
+    rows.push([
+      S.date, S.project, S.sites[si].name, t.name, S.vehicle,
+      t.start?.tc ?? '', t.end?.tc ?? '',
+      (t.pauses || []).filter((p) => p.start?.tc && p.end?.tc)
+        .map((p) => `${p.start.tc}-${p.end.tc}`).join('; '),
+      (t.notes || '').replace(/\s+/g, ' ').trim(),
+    ]);
+  }
+  return rows.map((r) => r.join('\t')).join('\n');
+}
+
+function renderExport() {
+  const ul = $('#issues');
+  const found = problems();
+  ul.innerHTML = '';
+  const n = allTransects().length;
+  if (!found.some((f) => f.level === 'error')) {
+    const li = document.createElement('li');
+    li.className = 'ok';
+    li.textContent = `${n} transect${n === 1 ? '' : 's'}, nothing that would stop the file being read.`;
+    ul.appendChild(li);
+  }
+  // Errors first: on a boat coming in, the top of the list is all that gets read.
+  for (const f of [...found].sort((x, y) => (x.level === y.level ? 0 : x.level === 'error' ? -1 : 1))) {
+    const li = document.createElement('li');
+    li.textContent = f.text;
+    if (f.level === 'note') li.style.borderLeftColor = 'var(--warn)';
+    ul.appendChild(li);
+  }
+  // Serialising the day on every press would be wasted work while the view
+  // is hidden, and the deck view is where the presses happen.
+  $('#json').textContent = $('#v-export').classList.contains('on') ? planText() : '';
+}
+
+// Always this name, never the date: it is the name the flight folder has to
+// hold, and a file the operator must rename is a file that stays misnamed. A
+// phone that already has one in Downloads will add its own suffix -- rename it
+// back when it lands in the flight folder.
+const planName = () => 'surveys.json';
+
+async function shareFile() {
+  const text = planText();
+  const file = new File([text], planName(), { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: planName() }); return; }
+    catch (ex) { if (ex && ex.name === 'AbortError') return; }
+  }
+  downloadFile(text, planName(), 'application/json');
+  toast('This phone cannot share files -- downloaded instead.');
+}
+
+function downloadFile(text, name, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function copyText(text, what) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`${what} copied.`);
+  } catch {
+    // Clipboard is blocked without a secure context or a user gesture the
+    // browser believes in. A selectable block always works.
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;top:10%;left:5%;width:90%;height:60%;z-index:99;font-size:11px';
+    document.body.appendChild(ta); ta.select();
+    toast('Select all and copy, then tap here.', 'Close', () => ta.remove());
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Clock check
+ *
+ *  A browser cannot speak NTP, so this is the next best thing: the Date
+ *  header of a no-cache request to this app's own origin, with the round
+ *  trip halved. HTTP dates have one-second resolution, so treat the answer
+ *  as +/- a second or so -- enough to catch a phone that is half a minute
+ *  out, which is the failure that matters, and not enough to tune anything.
+ * ------------------------------------------------------------------ */
+async function clockCheck() {
+  const btn = $('#btn-clockcheck');
+  btn.disabled = true; btn.textContent = 'Checking\u2026';
+  try {
+    const t1 = Date.now();
+    const res = await fetch(`./manifest.webmanifest?clock=${t1}`, { method: 'HEAD', cache: 'no-store' });
+    const t4 = Date.now();
+    const hdr = res.headers.get('date');
+    if (!hdr) throw new Error('the server sent no Date header');
+    const server = Date.parse(hdr);
+    if (!Number.isFinite(server)) throw new Error('unreadable Date header');
+    const offset = (server + (t4 - t1) / 2) - t4;
+    S.clock_check = { offset_s: round(offset / 1000, 2), at: Date.now(), rtt_ms: t4 - t1 };
+    save();
+    paintClockNote();
+    toast(`This phone is ${Math.abs(offset / 1000).toFixed(1)} s `
+      + `${offset > 0 ? 'behind' : 'ahead of'} the server (\u00b11 s).`);
+  } catch (ex) {
+    toast(`Could not check the clock: ${ex.message}. Offline is the usual reason.`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Check this clock against a time server';
+  }
+}
+
+function paintClockNote() {
+  const el = $('#clocknote');
+  const bits = ['phone clock'];
+  let bad = false;
+  if (S.synced_at) {
+    const h = (Date.now() - S.synced_at.epoch_ms) / 3600000;
+    bits.push(h < 1 ? `cameras synced ${Math.round(h * 60)} min ago` : `cameras synced ${h.toFixed(1)} h ago`);
+    if (h > 6) bad = true;
+  } else {
+    bits.push('cameras not synced from here');
+    bad = true;
+  }
+  const c = S.clock_check;
+  if (c) {
+    bits.push(Math.abs(c.offset_s) < 1 ? 'on time' : `${Math.abs(c.offset_s).toFixed(1)} s ${c.offset_s > 0 ? 'slow' : 'fast'}`);
+    if (Math.abs(c.offset_s) >= 1) bad = true;
+  }
+  el.textContent = bits.join(' \u00b7 ');
+  el.className = bad ? 'bad' : '';
+}
+
+/* ------------------------------------------------------------------ *
+ *  Chrome
+ * ------------------------------------------------------------------ */
+
+let toastTimer = null;
+function toast(msg, actionLabel, action) {
+  const el = $('#toast');
+  el.textContent = msg;
+  if (actionLabel && action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = actionLabel;
+    b.addEventListener('click', () => { el.classList.remove('on'); action(); });
+    el.appendChild(b);
+    el.style.pointerEvents = 'auto';
+  } else {
+    el.style.pointerEvents = 'none';
+  }
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), actionLabel ? 7000 : 3200);
+}
+
+function showView(name) {
+  $$('.view').forEach((v) => v.classList.toggle('on', v.id === `v-${name}`));
+  $$('nav button').forEach((b) => {
+    if (b.dataset.view === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  if (name === 'export') renderExport();
+  document.querySelector('main').scrollTop = 0;
+}
+
+/** Keep the screen awake while the deck view is up: a phone that sleeps
+ *  mid-transect costs a tap and a few seconds to wake, unlock and find the
+ *  button again, and those seconds land in the transect time. */
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { /* denied, or not supported: nothing to do */ }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Start
+ * ------------------------------------------------------------------ */
+
+function bindFields() {
+  const bind = (sel, set) => $(sel).addEventListener('change', (e) => { set(e.target.value); save(); renderAll(); });
+  bind('#f-date', (v) => { S.date = v; });
+  bind('#f-project', (v) => { S.project = v.trim(); remember('project', v); });
+  bind('#f-site', (v) => { site().name = v.trim(); remember('site', v); });
+  bind('#f-vessel', (v) => { S.vessel = v.trim(); });
+  bind('#f-lead', (v) => { S.lead = v.trim(); });
+  bind('#f-personnel', (v) => { S.personnel = v.trim(); });
+  bind('#f-ardusub', (v) => { S.versions.ardusub = v.trim(); });
+  bind('#f-blueos', (v) => { S.versions.blueos = v.trim(); });
+  bind('#f-cockpit', (v) => { S.versions.cockpit = v.trim(); });
+
+  $$('#f-vehicle button').forEach((b) => b.addEventListener('click', () => {
+    S.vehicle = S.vehicle === b.dataset.v ? '' : b.dataset.v;
+    save(); renderAll();
+  }));
+
+  $('#big').addEventListener('click', onBig);
+  $('#btn-pause').addEventListener('click', onPause);
+  $('#btn-undo').addEventListener('click', undo);
+  $('#btn-labs').addEventListener('click', () => window.open(LABS_URL, '_blank', 'noopener'));
+  $('#btn-synced').addEventListener('click', () => {
+    const now = Date.now();
+    S.synced_at = { epoch_ms: now, tc: hhmmss(new Date(now)) };
+    save(); renderAll(); paintClockNote();
+    toast(`Recorded: cameras synced at ${S.synced_at.tc}.`);
+  });
+  $('#btn-clockcheck').addEventListener('click', clockCheck);
+
+  $('#btn-addsite').addEventListener('click', () => {
+    if (S.running) { toast('End the transect that is running first.'); return; }
+    const name = prompt('Name of the next site');
+    if (name == null) return;
+    snapshot();
+    S.sites.push({ name: name.trim(), transects: [] });
+    S.active = S.sites.length - 1;
+    save(); renderAll(); showView('deck');
+    toast(`Logging to ${name.trim() || 'the new site'}.`);
+  });
+
+  $('#btn-share').addEventListener('click', shareFile);
+  $('#btn-download').addEventListener('click', () => downloadFile(planText(), planName(), 'application/json'));
+  $('#btn-copy').addEventListener('click', () => copyText(planText(), 'surveys.json'));
+  $('#btn-csv').addEventListener('click', () => copyText(csvText(), `${allTransects().length} row(s)`));
+  $('#btn-reset').addEventListener('click', () => {
+    const n = allTransects().length;
+    if (!confirm(`Clear the day? ${n} transect${n === 1 ? '' : 's'} will be gone from this phone. `
+      + 'Export first if you have not.')) return;
+    snapshot();
+    S = blankDay(); save(); renderAll(); showView('flight');
+    toast('Cleared. The flight details are blank again.');
+  });
+
+  $$('nav button').forEach((b) => b.addEventListener('click', () => {
+    showView(b.dataset.view);
+    keepAwake(b.dataset.view === 'deck');
+  }));
+}
+
+/** Project and site names typed before, offered as suggestions: the same
+ *  handful recur all season and retyping them is where typos come from. */
+function remember(key, value) {
+  const v = String(value || '').trim();
+  if (!v) return;
+  let seen = {};
+  try { seen = JSON.parse(store.get(SEEN_KEY) || '{}'); } catch {}
+  seen[key] = Array.from(new Set([v, ...(seen[key] || [])])).slice(0, 25);
+  store.set(SEEN_KEY, JSON.stringify(seen));
+  paintSuggestions();
+}
+
+function paintSuggestions() {
+  let seen = {};
+  try { seen = JSON.parse(store.get(SEEN_KEY) || '{}'); } catch {}
+  for (const [key, id] of [['project', '#l-project'], ['site', '#l-site']]) {
+    $(id).innerHTML = (seen[key] || []).map((v) => `<option value="${esc(v)}">`).join('');
+  }
+}
+
+let ticks = 0;
+function tick() {
+  if (document.hidden) return;
+  ticks += 1;
+  const now = new Date();
+  const t = tc25(now);
+  $('#tc25hms').textContent = t.slice(0, 8);
+  $('#tc25ff').textContent = t.slice(8);
+  const r = runningT();
+  if (r && r.start?.epoch_ms) {
+    const secs = (Date.now() - r.start.epoch_ms) / 1000;
+    const open = r.pauses.find((p) => !p.end);
+    $('#bannertext').textContent = open ? `${r.name} paused since ${open.start.tc}` : `${r.name} running`;
+    $('#bannerclock').textContent = fmtDur(secs);
+    $('#elapsed').innerHTML = `started ${esc(r.start.tc)} \u00b7 <b>${fmtDur(secs)}</b>`;
+  } else {
+    $('#elapsed').textContent = '';
+  }
+  // The fix's age only has to be right to the second.
+  if (lastFix && ticks % 20 === 0) paintGps();
+}
+
+function init() {
+  bindFields();
+  paintSuggestions();
+  renderAll();
+  paintClockNote();
+  startGeo();
+  tick();
+  setInterval(tick, 50);   // 20 Hz: the frames digit moves at 25
+  setInterval(paintClockNote, 60000);
+  keepAwake(true);
+  if (!storageWorks) {
+    toast('This browser will not let the app save. The day is held in memory only '
+      + 'and a reload loses it -- export often.');
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && $('#v-deck').classList.contains('on')) keepAwake(true);
+  });
+  if (!S.project && !allTransects().length) showView('flight');
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  }
+}
+
+init();
+</script>
+</body>
+</html>

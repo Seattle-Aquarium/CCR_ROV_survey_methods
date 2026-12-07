@@ -1,0 +1,156 @@
+{
+  "timezone": "America/Los_Angeles",
+  "sites": [
+    {
+      "name": "Centennial Park - Sirens of Spring monument",
+      "project": "Port of Seattle",
+      "date": "2026-09-18",
+      "transects": [
+        {
+          "name": "T1",
+          "start_tc": "09:41:12",
+          "end_tc": "09:56:48",
+          "pauses": [],
+          "start_tc25": "09:41:12:18",
+          "end_tc25": "09:56:48:03",
+          "start_epoch_ms": 1789749672720,
+          "end_epoch_ms": 1789750608120,
+          "start_position": {
+            "lat": 47.6251031,
+            "lon": -122.3762214,
+            "accuracy_m": 4.8,
+            "altitude_m": 2.1,
+            "fix_age_s": 0.6,
+            "source": "phone-gnss"
+          },
+          "end_position": {
+            "lat": 47.6253907,
+            "lon": -122.3770448,
+            "accuracy_m": 5.2,
+            "altitude_m": 2.4,
+            "fix_age_s": 1.1,
+            "source": "phone-gnss"
+          },
+          "times_edited": null,
+          "targets": {
+            "depth_m": 12.0,
+            "altitude_m": 0.8,
+            "speed_ms": 0.25,
+            "light_pct": 60,
+            "mode": "alt-hold"
+          },
+          "notes": ""
+        },
+        {
+          "name": "T2",
+          "start_tc": "10:08:30",
+          "end_tc": "10:25:02",
+          "pauses": [
+            { "start_tc": "10:14:11", "end_tc": "10:16:40" }
+          ],
+          "start_tc25": "10:08:30:11",
+          "end_tc25": "10:25:02:21",
+          "start_epoch_ms": 1789751310440,
+          "end_epoch_ms": 1789752302840,
+          "start_position": {
+            "lat": 47.6248815,
+            "lon": -122.3758002,
+            "accuracy_m": 6.1,
+            "altitude_m": 2.0,
+            "fix_age_s": 0.4,
+            "source": "phone-gnss"
+          },
+          "end_position": null,
+          "times_edited": null,
+          "targets": {
+            "depth_m": 12.0,
+            "altitude_m": 0.8,
+            "speed_ms": 0.25,
+            "light_pct": 60,
+            "mode": "alt-hold"
+          },
+          "notes": "Cockpit disarmed mid-transect; the pause is the time spent getting back on line."
+        }
+      ]
+    },
+    {
+      "name": "Elliott Bay Marina - pocket beach",
+      "project": "Port of Seattle",
+      "date": "2026-09-18",
+      "transects": [
+        {
+          "name": "T3",
+          "start_tc": "13:02:55",
+          "end_tc": "13:19:31",
+          "pauses": [],
+          "start_tc25": "13:02:55:00",
+          "end_tc25": "13:19:31:14",
+          "start_epoch_ms": 1789761775000,
+          "end_epoch_ms": 1789762771560,
+          "start_position": {
+            "lat": 47.6287442,
+            "lon": -122.3985571,
+            "accuracy_m": 9.4,
+            "altitude_m": 1.8,
+            "fix_age_s": 7.3,
+            "late": true,
+            "source": "phone-gnss"
+          },
+          "end_position": {
+            "lat": 47.6291903,
+            "lon": -122.3992118,
+            "accuracy_m": 5.0,
+            "altitude_m": 1.9,
+            "fix_age_s": 0.8,
+            "source": "phone-gnss"
+          },
+          "times_edited": true,
+          "targets": {
+            "depth_m": 9.5,
+            "altitude_m": 0.8,
+            "speed_ms": 0.25,
+            "light_pct": 75,
+            "mode": "alt-hold"
+          },
+          "notes": "End time retyped from the slate: the phone was in a pocket at the last frame."
+        }
+      ]
+    }
+  ],
+  "field_log": {
+    "example": true,
+    "example_note": "A made-up day, kept as the fixture field_log/test_field_log.py checks against survey.py. Not a record of any flight.",
+    "app": "CCR ROV field log",
+    "app_version": "0.1.0",
+    "written_at_utc": "2026-09-18T20:41:06.330Z",
+    "written_at_tc25": "13:41:06:08",
+    "clock": {
+      "source": "the phone that logged the transects",
+      "cameras_synced_at_tc": "08:55:20",
+      "cameras_synced_at_utc": "2026-09-18T15:55:20.000Z",
+      "cameras_synced_from_this_device": true,
+      "hours_since_sync": 4.76,
+      "server_offset_s": 0.3,
+      "server_offset_checked_utc": "2026-09-18T15:52:02.000Z",
+      "server_offset_note": "Seconds to add to this phone to get the server. The times above are NOT corrected by it: the cameras were set from the uncorrected clock."
+    },
+    "vehicle": "Nereo",
+    "vessel": "R/V Gato Verde",
+    "personnel": "example crew",
+    "data_entry_lead": "example lead",
+    "logged_on": "field phone 1",
+    "versions": { "ardusub": "4.5.1", "blueos": "1.4.0", "cockpit": "1.2.0" },
+    "preflight": {
+      "Clean GoPros": true, "Sync GoPros": true, "TC25 open": true,
+      "Create flight folder": true, "Open software": true, "Point to flight folder": true,
+      "Clean the Pi": true, "Feed GPS to DVL": true, "Power DVL": true,
+      "Arm ROV": true, "Confirm monitoring": true, "Cameras recording": true
+    },
+    "postflight": {
+      "Turn off cameras": true, "Disarm ROV": true, "Stop monitoring": true,
+      "Close Cockpit": true, "Disable DVL": true, "Logs to flights folder": true,
+      "Flight folder to SSD": true
+    },
+    "checks_at_write": []
+  }
+}

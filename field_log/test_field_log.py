@@ -1,0 +1,256 @@
+"""What the phone writes must be what the pipeline reads.
+
+The field log is a web app, and its tests cannot be: there is no JavaScript
+runtime in this repository's CI. What *can* be tested, and is the part that
+would hurt, is the contract between the app and everything downstream of it:
+
+* the file it writes opens as a ``SurveyPlan`` and validates clean;
+* the extra keys it carries -- positions, targets, notes, the flight's own
+  metadata -- are ignored by ``survey.py`` rather than breaking it, which is
+  the whole reason they can live in the same file;
+* the name it writes is the name the flight folder has to hold;
+* its TC-25 is the desktop program's TC-25, frame for frame;
+* and its checklists are the printed field log's checklists, so the paper
+  and the phone cannot quietly diverge.
+
+Run it with pytest, or on its own:
+
+    python field_log/test_field_log.py
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+APP = HERE / "index.html"
+EXAMPLE = HERE / "example_surveys.json"
+FIELD_LOG_TEX = ROOT / "field_checklist" / "CCR_ROV_field_log.tex"
+
+# The two programs are installed separately, so the tests reach them by path
+# rather than assuming either is on sys.path.
+sys.path.insert(0, str(ROOT / "rov_imagery_processing"))
+sys.path.insert(0, str(ROOT / "rov_flight_ops"))
+
+from rov_flight_ops.tc25 import tc25                                 # noqa: E402
+from rov_imagery_processing.survey import (                          # noqa: E402
+    PLAN_FILENAME,
+    SurveyPlan,
+    parse_hhmmss,
+)
+
+
+def app_source() -> str:
+    return APP.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- the file
+
+
+def test_example_opens_as_a_plan():
+    plan = SurveyPlan.load(EXAMPLE)
+    assert [s.name for s in plan.sites] == [
+        "Centennial Park - Sirens of Spring monument",
+        "Elliott Bay Marina - pocket beach",
+    ]
+    assert plan.timezone == "America/Los_Angeles"
+
+
+def test_example_validates_clean():
+    """Nothing the app writes may need fixing before the pipeline will take it."""
+    assert SurveyPlan.load(EXAMPLE).validate() == []
+
+
+def test_times_survive_the_round_trip():
+    t = SurveyPlan.load(EXAMPLE).sites[0].transects[0]
+    assert t.start_tc == "09:41:12"
+    assert t.end_tc == "09:56:48"
+    assert t.duration_s() == parse_hhmmss("09:56:48") - parse_hhmmss("09:41:12")
+
+
+def test_pauses_survive_the_round_trip():
+    t = SurveyPlan.load(EXAMPLE).sites[0].transects[1]
+    assert [(p.start_tc, p.end_tc) for p in t.pauses] == [("10:14:11", "10:16:40")]
+    assert t.paused_s() == 149            # 10:14:11 -> 10:16:40
+    assert t.active_s() == t.duration_s() - 149
+
+
+def test_the_extra_keys_are_carried_but_ignored():
+    """Positions, targets and notes ride along in the same file.
+
+    ``SurveyPlan.from_json`` and ``_transect_from`` ignore keys they do not
+    know, which is what lets one file be both the pipeline's input and the
+    day's full record. If that ever stopped being true the app would have to
+    write two files and keep them in step, so it is worth a test.
+    """
+    raw = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    assert raw["field_log"]["vehicle"] == "Nereo"
+    assert raw["sites"][0]["transects"][0]["start_position"]["lat"]
+    assert raw["sites"][0]["transects"][0]["targets"]["mode"] == "alt-hold"
+    SurveyPlan.from_json(json.dumps(raw)).validate()   # must not raise
+
+
+def test_a_transect_with_no_position_still_opens():
+    """A fix is not always there; a transect time always is.
+
+    T2's end was pressed with no usable fix. That must cost the position and
+    nothing else -- the time is the part the pipeline needs.
+    """
+    raw = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    t2 = raw["sites"][0]["transects"][1]
+    assert t2["end_position"] is None
+    assert SurveyPlan.load(EXAMPLE).sites[0].transects[1].end_tc == "10:25:02"
+
+
+def test_the_app_writes_the_name_the_flight_folder_needs():
+    assert PLAN_FILENAME == "surveys.json"
+    assert f"'{PLAN_FILENAME}'" in app_source(), (
+        f"the app must download the plan as {PLAN_FILENAME}: that is the name "
+        f"rov_imagery_processing looks for in a flight folder"
+    )
+
+
+def test_transect_names_are_unique_across_the_day():
+    """Two sites in a day must not both produce a T1.
+
+    Imagery is filed by transect name alone, so a repeat silently merges two
+    transects into one folder. The app numbers across sites to avoid it; the
+    example exercises that, and survey.py enforces it.
+    """
+    names = [t.name for s in SurveyPlan.load(EXAMPLE).sites for t in s.transects]
+    assert names == ["T1", "T2", "T3"]
+    assert len(set(names)) == len(names)
+
+
+# ---------------------------------------------------------------- the clock
+
+
+def frame_of(ms: int) -> int:
+    """The app's formula, transcribed: Math.floor(ms * 25 / 1000)."""
+    return int(ms * 25 // 1000)
+
+
+def test_frames_match_the_desktop_program():
+    """Every millisecond of a second, against rov_flight_ops.tc25.
+
+    The phone and the laptop show the operator the same clock or they are
+    worse than useless -- a half-second disagreement at the boundary is
+    exactly the kind of thing nobody notices until a transect is cut wrong.
+    """
+    from datetime import datetime
+
+    for ms in range(1000):
+        when = datetime(2026, 9, 18, 13, 37, 31, ms * 1000)
+        assert tc25(when) == f"13:37:31:{frame_of(ms):02d}", ms
+
+
+def test_frames_truncate_rather_than_round():
+    """39 ms is still frame 0; 40 ms is frame 1.
+
+    Rounding would put the display half a frame ahead of the camera's.
+    """
+    assert frame_of(0) == 0
+    assert frame_of(39) == 0
+    assert frame_of(40) == 1
+    assert frame_of(999) == 24
+
+
+def test_the_app_still_uses_that_formula():
+    """A regression guard on the one line that must not be 'simplified'.
+
+    ``Math.round`` here would look harmless in review and would be wrong.
+    """
+    src = app_source()
+    assert "Math.floor(ms * 25 / 1000)" in src, (
+        "frameOf must truncate at 25 fps, exactly as rov_flight_ops/tc25.py does"
+    )
+    assert "Math.round(ms * 25" not in src
+
+
+def test_the_app_does_not_correct_the_logged_times():
+    """The clock check informs; it never adjusts.
+
+    The cameras were set from the uncorrected clock, so a time 'corrected'
+    against a time server would no longer match the footage. The desktop
+    program makes the same promise in tc25.py.
+    """
+    src = app_source()
+    assert "NOT corrected by it" in src
+
+
+# ----------------------------------------------------- paper and phone agree
+
+
+def tex_checklists() -> tuple[list[str], list[str]]:
+    """The printed field log's two gates, in order."""
+    tex = FIELD_LOG_TEX.read_text(encoding="utf-8")
+    pre_at = tex.index(r"\checklist{Algae}{PRE-FLIGHT}")
+    post_at = tex.index(r"\checklist{Coral}{POST-FLIGHT}")
+    item = re.compile(r"\\inum\{(\d+)\}([^\\]+?)\\hfill")
+
+    def items(chunk: str) -> list[str]:
+        found = item.findall(chunk)
+        assert [int(n) for n, _ in found] == list(range(1, len(found) + 1))
+        return [text.strip() for _, text in found]
+
+    return items(tex[pre_at:post_at]), items(tex[post_at:])
+
+
+def app_checklists() -> tuple[list[str], list[str]]:
+    """The app's two gates, read out of its PRE and POST arrays."""
+    src = app_source()
+
+    def items(name: str) -> list[str]:
+        m = re.search(rf"^const {name} = \[(.*?)^\];", src, re.S | re.M)
+        assert m, f"{name} not found in index.html"
+        return re.findall(r"'([^']+)'", m.group(1))
+
+    return items("PRE"), items("POST")
+
+
+def test_the_phone_lists_the_same_pre_flight_steps_as_the_paper():
+    assert app_checklists()[0] == tex_checklists()[0]
+
+
+def test_the_phone_lists_the_same_post_flight_steps_as_the_paper():
+    assert app_checklists()[1] == tex_checklists()[1]
+
+
+# ------------------------------------------------------------------ offline
+
+
+def test_the_shell_caches_every_file_the_app_needs():
+    """A boat has no signal. Anything missing from the shell is a blank screen."""
+    sw = (HERE / "sw.js").read_text(encoding="utf-8")
+    cached = set(re.findall(r"'\./([^']*)'", sw))
+    for name in ("index.html", "manifest.webmanifest", "icon.svg"):
+        assert name in cached, f"{name} is not in the service worker's shell"
+    for f in HERE.glob("*"):
+        if f.suffix in (".html", ".webmanifest", ".svg") and f.name not in cached:
+            raise AssertionError(f"{f.name} is served but not cached: it would be "
+                                 f"missing offline. Add it to SHELL in sw.js.")
+
+
+def test_the_app_is_one_file_with_no_outside_dependencies():
+    """Nothing is fetched from a CDN: on deck there is nothing to fetch from."""
+    src = app_source()
+    outside = re.findall(r'(?:src|href)="(https?://[^"]+)"', src)
+    assert outside == [], f"the app would try to load {outside} with no network"
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f"  ok    {t.__name__}")
+        except Exception as ex:                                  # noqa: BLE001
+            failed += 1
+            print(f"  FAIL  {t.__name__}: {ex}")
+    print(f"\n{len(tests) - failed}/{len(tests)} passed")
+    sys.exit(1 if failed else 0)

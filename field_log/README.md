@@ -1,0 +1,298 @@
+# CCR ROV field log
+
+The day-of flight record, kept on a phone on deck instead of on paper, written
+out as the `surveys.json` the rest of the pipeline already reads.
+
+It is the digital twin of [`field_checklist/CCR_ROV_field_log.tex`](../field_checklist/CCR_ROV_field_log.tex) —
+the same header, the same two checklists, the same transect columns — and a
+test keeps the two from drifting apart.
+
+**Status: a working first version, not yet flown.** It has been exercised end
+to end (a logged transect with a pause opens as a `SurveyPlan` and validates
+clean) but it has not been on a boat. The paper log should stay in the dry bag
+until it has.
+
+---
+
+## The gap it fills
+
+Transect start and end times are the hinge of everything downstream. Imagery is
+filed by them, video is trimmed to them, telemetry is cut to them. Today they
+travel like this:
+
+```
+GoPro Labs page on the laptop  ->  read off the screen  ->  written on a slate
+                               ->  typed into ROV Flight Operations after the flight
+                               ->  surveys.json
+```
+
+Two of those arrows are a person. The handwriting step and the typing step are
+each a chance to lose a digit, and neither is visible afterwards: a transect
+whose start is a minute out produces footage that looks fine and is cut wrong.
+There is evidence of the cost scattered through this repository — `parse_hhmmss`
+accepts `.` as a separator "because field notes are handwritten and get
+transcribed inconsistently", and the duplicate-transect-name check exists
+because on 2026-08-31 two sites both produced a T1 and it was only caught by a
+folder having more frames in it than it could account for.
+
+Pressing a button at the moment the transect starts removes both arrows:
+
+```
+phone  ->  surveys.json
+```
+
+And since the phone is already in someone's hand, the other things the paper log
+collects — project, site, vehicle, personnel, software versions, target depth and
+altitude and speed and light, per-transect notes, the two gate checklists — can be
+collected at the same time and ride along in the same file.
+
+## The clock, which is the only part that really matters
+
+The app's accuracy is not a software problem. It is this chain:
+
+```
+some device's clock  --(Labs QR)-->  GoPro clock  -->  timecode in the MP4
+some device's clock  ------------->  the logged transect time
+```
+
+The GoPro Labs precision-time page **does not fetch the time from the internet**.
+It reads `new Date()` on whatever device is showing the page and sets the camera
+to that. So the camera's timecode is only as good as the clock of whatever
+synced it — and a time logged on a *second* device is only comparable to it if
+the two devices agree. Two phones in two pockets can easily be several seconds
+apart, and nothing downstream could tell you.
+
+So the app does not try to be clever:
+
+* **It computes TC-25 by exactly the formula in
+  [`rov_flight_ops/rov_flight_ops/tc25.py`](../rov_flight_ops/rov_flight_ops/tc25.py)** —
+  local time, `HH:MM:SS:FF`, `FF = trunc(ms × 25 / 1000)`, truncated and not
+  rounded. A test walks every millisecond of a second against that module.
+* **It asks that the cameras be synced from this same phone.** The Flight view
+  has a button that opens the Labs page, and a **Cameras synced** button that
+  records when it happened. One clock in the chain, by construction.
+* **It never corrects the logged times.** The clock check, when there is
+  service, compares the phone to this app's own origin via the HTTP `Date`
+  header (±1 s or so — enough to catch a phone half a minute out, not enough to
+  tune anything). It is shown and recorded; it is never applied. The cameras
+  were set from the uncorrected clock, so a "corrected" time would no longer
+  match the footage. The desktop program makes the same promise for the same
+  reason.
+* **It shows how long ago the cameras were synced**, because GoPro clocks drift
+  and an eight-hour-old sync is worth knowing about before the boat comes in.
+
+If the cameras were synced from the laptop instead, the phone's times are the
+*phone's* times and the difference between the two devices is unmeasured. The
+export says so: `cameras_synced_from_this_device` is `null` rather than `true`,
+and the checks list flags it.
+
+### GPS time, and why it is not used
+
+The phone's GNSS receiver knows the time to a handful of nanoseconds. A browser
+cannot get at it: `Geolocation.timestamp` is the *device clock* reading of when
+the fix arrived, not GPS time, and there is no web API that exposes the latter.
+A native app could read it on Android (`LocationManager`, `getTime()` on a GNSS
+fix) and could not on iOS. That is a real argument for going native later — see
+the end of this file — but it is not available here, and it does not matter as
+long as one device both syncs the cameras and logs the times.
+
+## Getting it onto a phone
+
+It is a progressive web app: one HTML file, a manifest and a service worker,
+no build step and nothing fetched from a CDN (there is a test for that).
+
+Geolocation and the offline cache both require a secure context, so it has to be
+served over HTTPS. Opening `index.html` off the filesystem will render, but
+without position, without offline caching, and on some browsers without storage.
+
+**GitHub Pages is the intended home.** It is not yet switched on for this
+repository. Once it is (Settings → Pages → deploy from `main`), the app is at:
+
+```
+https://seattle-aquarium.github.io/CCR_ROV_survey_methods/field_log/
+```
+
+Then, on each field phone, once, with signal:
+
+1. Open that URL.
+2. Add it to the home screen — iOS: Share → *Add to Home Screen*; Android:
+   the ⋮ menu → *Install app* / *Add to Home screen*.
+3. Open it once from the home-screen icon so the service worker caches the shell.
+4. Allow location when asked. "While using the app" is enough.
+
+After that it launches and runs with the phone in airplane mode, which is what
+Neah Bay and the San Juans require.
+
+To try it without Pages, serve the repository root over HTTPS, or over plain
+HTTP on `localhost` — browsers treat `localhost` as secure, so geolocation and
+the service worker both work there, which is how it was developed.
+
+## On deck
+
+**Flight** first, at the start of the day: date, project, site, vehicle, crew,
+software versions. Sync the cameras from the phone and tap **Cameras synced**.
+
+**Deck** for the rest of it. One button:
+
+* **START T1** at the transect's first frame. The time is stamped the instant
+  the button is pressed and never waits on the GPS — a fix that takes two
+  seconds must not put two seconds into the transect time. The position is
+  attached from a fix already in hand; if there is none, the transect is logged
+  without one and the next fix within thirty seconds is attached with its true
+  lag recorded (`"late": true`).
+* **Pause** / **Resume** when the vehicle is on transect but not surveying —
+  Cockpit disarms, the video glitches, a minute goes on getting back on line.
+  The same idea as the desktop program's pauses, and it writes the same
+  structure.
+* **END T1**, which becomes **START T2**.
+
+The button is locked for 1.2 seconds after a press, with a sweep across the
+bottom so nothing looks broken. It changes meaning the instant it is tapped, so
+without the lock a double tap on a moving deck would open a transect and
+immediately close it.
+
+**Undo last** puts back the last press. Everything is saved the moment it
+changes, so a flat battery or a browser crash costs nothing. If the browser
+refuses to let the app store anything — Safari private browsing does — it says
+so at startup and keeps the day in memory instead.
+
+**Edit** on any row opens the transect: retype a time (six digits, the colons
+are added for you, the same as the desktop program's boxes), add pauses, fill in
+target depth / altitude / speed / light / mode, write a note, or delete it. A
+retyped time keeps the position and the epoch from the original press and is
+flagged `times_edited`.
+
+**Sites** adds a second site to the day. Transect numbering carries on across
+sites rather than restarting, because imagery is filed by transect name alone.
+
+**Export** lists what is wrong before it lists what to do about it — errors
+(things `survey.py` will refuse, or that would file imagery wrongly) above
+notes (things worth knowing). Then **Share**, which hands `surveys.json` to the
+iOS/Android share sheet, or **Download**, or **Copy the JSON** as a last resort.
+There is also a tab-separated row per transect for the team's flight-log
+spreadsheet.
+
+## What it writes
+
+Exactly the shape [`survey.py`](../rov_imagery_processing/rov_imagery_processing/survey.py)
+reads — `sites`, each with `name` / `project` / `date` and a list of transects
+carrying `start_tc`, `end_tc` and `pauses` — plus extra keys it does not read.
+
+That is deliberate and is the nicest thing about the design. `SurveyPlan.from_json`
+and `_transect_from` ignore keys they do not know ("Unknown keys are ignored, so
+a file written by a newer version still opens here"), so one file can be both
+the pipeline's input *and* the day's complete record. Nothing downstream has to
+change, and nothing the operator collected is thrown away.
+
+```jsonc
+{
+  "timezone": "America/Los_Angeles",
+  "sites": [{
+    "name": "...", "project": "...", "date": "2026-09-18",
+    "transects": [{
+      "name": "T1",                           // read by the pipeline
+      "start_tc": "09:41:12",                 // read by the pipeline
+      "end_tc": "09:56:48",                   // read by the pipeline
+      "pauses": [{"start_tc": "...", "end_tc": "..."}],   // read by the pipeline
+
+      "start_tc25": "09:41:12:18",            // the frame, for checking against the camera
+      "start_epoch_ms": 1789749672720,        // the raw instant of the press
+      "start_position": {"lat": 47.6251031, "lon": -122.3762214,
+                         "accuracy_m": 4.8, "fix_age_s": 0.6, "source": "phone-gnss"},
+      "end_position": null,                   // no usable fix at the press
+      "targets": {"depth_m": 12.0, "altitude_m": 0.8, "speed_ms": 0.25,
+                  "light_pct": 60, "mode": "alt-hold"},
+      "notes": "..."
+    }]
+  }],
+  "field_log": {
+    "clock": { "cameras_synced_at_tc": "08:55:20",
+               "cameras_synced_from_this_device": true,
+               "hours_since_sync": 4.76,
+               "server_offset_s": 0.3 },
+    "vehicle": "Nereo", "vessel": "...", "personnel": "...",
+    "versions": {"ardusub": "...", "blueos": "...", "cockpit": "..."},
+    "preflight": {"Clean GoPros": true, ...},
+    "postflight": {...},
+    "checks_at_write": ["note: ..."]
+  }
+}
+```
+
+[`example_surveys.json`](example_surveys.json) is a full worked example. It is a
+made-up day, kept as the fixture the tests check against `survey.py` — not a
+record of any flight.
+
+The download is always named `surveys.json`, because that is the name the flight
+folder has to hold and a file the operator must rename is a file that stays
+misnamed. A phone that already has one in Downloads will add its own suffix;
+rename it back when it lands in the flight folder.
+
+## What it does not do
+
+* **It is not a second source of truth for the camera clock.** If the cameras
+  were synced from something else, so were the recordings, and the phone's times
+  are only as close as the two devices happen to be.
+* **It does not generate the Labs QR code.** See below.
+* **It does not talk to the ROV, BlueOS, Cockpit or the DVL.** Target values are
+  typed, as on paper.
+* **It does not replace the paper log yet.** Until it has flown a few days,
+  carry both and compare them.
+* **The checks in the app are a copy of the ones in `survey.py`**, reimplemented
+  in JavaScript. `survey.py` remains the authority and checks again when the
+  file is opened. The copy exists because the deck is the only place where a
+  wrong time can still be fixed from memory; a transect found to be wrong a week
+  later is guesswork. The two can drift, and only the shared fixture catches it.
+
+## Tests
+
+```powershell
+python field_log/test_field_log.py
+```
+
+Standard library only, a second or two, and it reads the two programs straight
+off the checkout rather than installing them. It also runs in CI as the
+`field-log` job of [`rov-programs-ci.yml`](../.github/workflows/rov-programs-ci.yml),
+so a change to `survey.py` or `tc25.py` that breaks the phone fails there rather
+than in the field. It checks that:
+
+* the example opens as a `SurveyPlan` and validates clean;
+* times and pauses survive the round trip, and the pause arithmetic agrees;
+* the extra keys are carried without breaking `from_json`;
+* a transect with no position still opens;
+* the app downloads under `PLAN_FILENAME`;
+* its TC-25 matches `rov_flight_ops.tc25.tc25` for every millisecond of a
+  second, and truncates rather than rounds — with a source guard against
+  someone "simplifying" `Math.floor` to `Math.round`, which would look harmless
+  in review and would be wrong;
+* the app never claims to correct the logged times;
+* its two checklists are the printed field log's two checklists, item for item;
+* every file the app serves is in the service worker's offline shell;
+* and nothing is loaded from a CDN.
+
+There is no JavaScript test runner in this repository, so the app's own logic —
+the deck button, the editor, the renderers — is not unit-tested. That is the
+main gap.
+
+## Worth doing next
+
+* **Fly it alongside the paper log** for a few days and compare. Nothing below
+  matters until that has happened.
+* **Generate the Labs QR code in the app.** This is the obvious next feature and
+  would close the loop completely — the phone would set the cameras and log the
+  times with no other device involved. It is not here because the payload format
+  is not documented: GoPro's precision-time and QR-creator pages describe the
+  form but never state the command string, and shipping a *guessed* encoder into
+  field ops is exactly the failure this repository keeps warning about — a
+  camera clock set wrong is invisible until the footage is cut. The format would
+  have to be read out of the page's own JavaScript in
+  [github.com/gopro/labs](https://github.com/gopro/labs) and verified against a
+  real camera before this is worth writing. Opening the Labs page on the phone
+  gets the same benefit today and risks nothing.
+* **A JavaScript test runner**, so the deck logic is covered and not just the
+  file contract.
+* **Hand the file to ROV Flight Operations directly** rather than through the
+  share sheet, so the flight folder gets it without a copy step.
+* **Read GPS time**, if the app ever goes native on Android. It would make the
+  phone an independent time reference rather than one that has to agree with the
+  cameras by construction. On iOS it is not exposed at all.
