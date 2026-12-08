@@ -370,6 +370,16 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     </p>
     <button class="sec quiet" id="btn-anchor-clear" type="button" style="margin-top:8px">Clear the anchor</button>
 
+    <!-- The end of the site's own fields, and the way out of them. Everything
+         above here belongs to whichever site is selected and changes when you
+         switch sites; everything below is the day's. Add another site drops
+         you at the top of this block, and this is where it lets you leave. -->
+    <button class="big ghost" id="btn-site-done" type="button">Log transects here</button>
+    <p class="hint">
+      Everything below is the day's rather than this site's &mdash; filled in once,
+      in the morning, and the same at every site you visit.
+    </p>
+
     <h2>Vessel and crew</h2>
     <label>Vehicle</label>
     <div class="seg" id="f-vehicle" role="group" aria-label="Vehicle">
@@ -1314,6 +1324,9 @@ function paintCode() {
   const code = siteCode(s);
   $('#f-code').value = s.code || '';
   $('#idpreview').textContent = s.name || code ? nextName() : '\u2014';
+
+  $('#btn-site-done').textContent = s.name
+    ? `Log transects at ${s.name}` : 'Log transects here';
 
   const done = s.transects.length;
   if (!s.name) {
@@ -2939,14 +2952,21 @@ function bindFields() {
 
   $('#btn-addsite').addEventListener('click', () => {
     if (S.running) { toast('End the transect that is running first.'); return; }
-    const name = prompt('Name of the next site');
-    if (name == null) return;
     snapshot();
-    S.sites.push({ name: name.trim(), code: codeFor(name), anchor: null, transects: [] });
+    // Blank, and named on Setup rather than in a window.prompt. The prompt was
+    // quick and it was also the one place a site name was typed free-hand,
+    // which is the whole thing the roster exists to stop -- and a standalone
+    // PWA is allowed to refuse to show one at all. Setup has the picker, the
+    // code box and the anchor, which is the rest of what a new site needs
+    // anyway, so the add lands there and Log transects here leads out.
+    S.sites.push({ name: '', code: '', anchor: null, transects: [] });
     S.active = S.sites.length - 1;
-    save(); renderAll(); showView('transects');
-    toast(`Logging to ${name.trim() || 'the new site'}.`);
+    save(); renderAll(); showView('setup');
+    $('#f-site').focus();
+    toast('New site. Name it here, then log transects.');
   });
+
+  $('#btn-site-done').addEventListener('click', () => showView('transects'));
 
   $('#btn-share').addEventListener('click', shareFile);
   $('#btn-download').addEventListener('click', () => downloadFile(planText(), planName(), 'application/json'));

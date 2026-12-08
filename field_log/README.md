@@ -205,9 +205,16 @@ you never open Sites at all. On a two-site day the sequence is **Sites → Add
 another site**, then **Setup** to name and code and anchor it, then back to
 **Transects**.
 
-Moving those three fields out of Setup and onto the Sites page, next to the site
-they describe, would make the split obvious instead of something you have to
-know. It has not been done.
+Rather than move those three fields onto the Sites page, the sequence they sit
+in is made explicit. **Add another site** lands you at the top of them with the
+picker focused, and **Log transects at …** at the foot of them takes you on, so
+the path through a new site is a path rather than something you have to know.
+The button is always there, which means the day's *first* site works the same
+way: the app opens on Setup, you fill it in, the same button leads out.
+
+Moving the fields themselves is still the more thorough answer — it would put
+the site code on the row that is already showing you a bare `T1` — and it has
+not been done.
 
 ### Setup
 
@@ -425,9 +432,19 @@ pauses added in the sheet included.
 
 ### Sites
 
-The day's sites, with a map of them, and **Add another site**. Transect
-numbering carries on across sites rather than restarting, because imagery is
-filed by transect name alone.
+The day's sites, with a map of them, each one's transects and anchor, and which
+one is being logged to — **Log here** switches, **Logging here** is the current
+one. Numbering restarts at each site; the site code is what keeps `CNL_T1`
+apart from the next site's `T1`.
+
+**Add another site** makes a blank site and takes you to Setup with the site
+picker already focused. Name it, give it a code, take its anchor, and **Log
+transects at …** at the foot of that block brings you to the transects. It
+used to ask for the name in a browser prompt and drop you straight at the
+transects, which had two problems: the prompt was the last place in the app
+where a site name was typed free-hand, bypassing the roster that exists to stop
+one place being written four ways — and a standalone PWA is allowed to refuse
+to show a prompt at all, in which case the button did nothing and said nothing.
 
 ### The maps
 
@@ -626,6 +643,11 @@ than in the field. It checks that:
   so tabbing through them matches what the buttons say;
 * the app opens on Transects however the nav is ordered, and a blank day opens
   on Setup;
+* adding a site lands on Setup with the site unnamed, rather than asking in a
+  `window.prompt` that a standalone PWA may refuse to show at all;
+* the way out of the site's own fields sits at the end of them rather than
+  below the day's, leads to the transects, and names the site it is about to
+  log to;
 * and nothing is loaded from a CDN.
 
 There is no JavaScript test runner in this repository, so the app's own logic —

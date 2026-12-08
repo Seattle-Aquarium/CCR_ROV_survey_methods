@@ -1037,6 +1037,52 @@ def test_the_app_still_opens_on_the_transects():
     assert "showView('setup')" in body, "a blank day no longer opens on Setup"
 
 
+def test_adding_a_site_lands_where_the_site_gets_named():
+    """Add another site used to open a window.prompt and take the name there.
+
+    Two things wrong with that. It was the one place left in the app where a
+    site name was typed free-hand, which is the exact thing the roster exists
+    to stop -- four spellings of one place is how the flight log got into the
+    state it is in. And a standalone PWA is allowed to refuse to show a
+    prompt at all, which on a home-screen phone means the button does
+    nothing and gives no reason.
+
+    So the add makes a blank site and goes to Setup, where the picker, the
+    code box and the anchor are: the rest of what a new site needs before
+    anybody starts a transect on it.
+    """
+    src = app_source()
+    body = block_after(src, "$('#btn-addsite').addEventListener('click', () => {")
+    assert "showView('setup')" in body, "adding a site no longer lands on Setup"
+    assert "showView('transects')" not in body,         "adding a site must not skip straight past naming it"
+    assert "name: ''" in body, "the new site arrives already named somehow"
+    assert "S.running" in body,         "a site can be added out from under a running transect"
+
+    assert "prompt(" not in app_code(),         "a window.prompt is back; a standalone PWA may simply refuse to show one"
+
+
+def test_the_site_block_has_a_way_out():
+    """Setup's first two sections are a site's; everything after is the day's.
+
+    Somebody who has just added a site has to name it, code it, anchor it and
+    then go -- not scroll on past the vessel, the crew, three software
+    versions and two checklists hunting for the way back. So the way out sits
+    at the end of the site's own fields, which is also the point at which to
+    say that the rest of the page belongs to the day.
+    """
+    src = app_source()
+    cleared = src.index('id="btn-anchor-clear"')
+    out = src.index('id="btn-site-done"')
+    crew = src.index("<h2>Vessel and crew</h2>")
+    assert cleared < out < crew,         "the way out is not at the end of the site's own fields"
+
+    wiring = re.search(r"\$\('#btn-site-done'\)\.addEventListener\([^;]*;", src)
+    assert wiring and "showView('transects')" in wiring.group(0),         "the way out does not lead to the transects"
+
+    paint = block_after(src, "function paintCode() {")
+    assert "btn-site-done" in paint and "s.name" in paint,         "the button never names the site it is about to start logging to"
+
+
 # -------------------------------------------------------- a pause says why
 
 
