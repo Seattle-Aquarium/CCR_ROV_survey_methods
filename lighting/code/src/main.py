@@ -132,6 +132,7 @@ class LightingController:
     # Serial configuration
     BAUDRATE = 9600
 
+    # Baud rate on the debug port (if enabled)
     DEBUG_BAUDRATE = 57600
 
     # Light addresses on the shared bus
@@ -254,7 +255,7 @@ class LightingController:
         )
         print(f"UART{b['uart_id']} initialized ({b['name']} pins)")
 
-        if "debug_uart_tx" in b and "debug_uart_rx" in b and "debug_uart_id" in b:
+        if {"debug_uart_tx", "debug_uart_rx", "debug_uart_id"} <= set(b.keys()):
             self._debug_uart = UARTWrapper(
                 uart_id=b["debug_uart_id"],
                 rx=b["debug_uart_rx"],
@@ -262,7 +263,6 @@ class LightingController:
                 baudrate=self.DEBUG_BAUDRATE,
                 timeout=2000,
             )
-
             print(
                 f"Using Debug UART{b['debug_uart_id']} on rx {b['debug_uart_rx']} tx {b['debug_uart_tx']} pins"
             )
@@ -315,11 +315,6 @@ class LightingController:
 
     def pwm_to_level(self, pulse_width_us):
         """Map PWM pulse width (us) to light level (0-100)."""
-
-        # if pulse_width_us <= self.PWM_MIN_US:
-        #     pulse_width_us = self.PWM_MIN_US
-        # if pulse_width_us >= self.PWM_MAX_US:
-        #     pulse_width_us = self.PWM_MAX_US
 
         norm_pwm = (pulse_width_us - self.PWM_MIN_US) / (
             self.PWM_MAX_US - self.PWM_MIN_US
@@ -463,10 +458,6 @@ class LightingController:
                 # Determine change by _change in PWM_ not in LOUT value
                 # to avoid numerical stability issues when calculating
                 changed = abs(pw_filtered - self._current_pwm) >= self.PWM_HYSTERESIS_US
-
-                # This should really be in terms of the PWM input, not the light level
-                #
-                # Only update lights if level changed beyond deadband
 
                 if changed:
                     self._current_cmd = target_level
