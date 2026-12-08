@@ -132,6 +132,8 @@ class LightingController:
     # Serial configuration
     BAUDRATE = 9600
 
+    DEBUG_BAUDRATE = 57600
+
     # Light addresses on the shared bus
     LIGHT_ADDRESSES = [1, 2, 3, 4]
 
@@ -139,7 +141,8 @@ class LightingController:
         """Initialize the lighting controller."""
         self.board = board.detect()
         self._uart = None
-        # self._lights = []
+        self._debug_uart = None
+
         self._monitors = []
         self._monitor_notes = []
         self._pwm_reader = None
@@ -148,11 +151,11 @@ class LightingController:
         self._current_level = {}
         self._current_pwm = self.PWM_MIN_US
 
-        self._init_telemetry()
         self._init_uart()
-        # self._init_lights()
         self._init_power_monitor()
         self._init_pwm_reader()
+
+        self._init_telemetry()
 
         self._bus = LightBus(self._uart, local_echo=self.board["local_echo"])
         self._poller = Poller(self._bus, self.LIGHT_ADDRESSES, self._on_poll)
@@ -165,21 +168,14 @@ class LightingController:
     # ------------------------------------------------------------------
 
     def _init_telemetry(self):
-        port, why = None, ""
-        try:
-            import datalink
 
-            port, why = datalink.port, datalink.error
-        except ImportError:
-            why = "datalink.py missing"
+        # Default to "none" --> send telemetry to the console
+        port = None
+
+        if self._debug_uart:
+            port = self._debug_uart
 
         self.tel = telemetry.Sink(port=port)
-        self._datalink_note = why
-
-        print(
-            "Telemetry:",
-            "second USB port" if port is not None else "console (@L lines); " + why,
-        )
 
     def _emit_hello(self):
         try:
@@ -197,7 +193,6 @@ class LightingController:
             mpy=".".join(str(x) for x in sys.implementation.version[:3]),
             reset=reset,
             port=self.tel.mode,
-            datalink=self._datalink_note,
             lights=self.LIGHT_ADDRESSES,
             power=[m.describe() for _l, m in self._monitors],
             power_notes=self._monitor_notes,
@@ -247,12 +242,30 @@ class LightingController:
         """Initialize the shared RS-485 UART."""
         b = self.board
         kw = {}
+
         if b["uart_tx"] is not None and b["uart_rx"] is not None:
             kw = {"tx": Pin(b["uart_tx"]), "rx": Pin(b["uart_rx"])}
+
+        if "tx_control_pin" in b:
+            kw["tx_control_pin"] = b["tx_control_pin"]
+
         self._uart = UARTWrapper(
             uart_id=b["uart_id"], baudrate=self.BAUDRATE, timeout=2000, **kw
         )
         print(f"UART{b['uart_id']} initialized ({b['name']} pins)")
+
+        if "debug_uart_tx" in b and "debug_uart_rx" in b and "debug_uart_id" in b:
+            self._debug_uart = UARTWrapper(
+                uart_id=b["debug_uart_id"],
+                rx=b["debug_uart_rx"],
+                tx=b["debug_uart_tx"],
+                baudrate=self.DEBUG_BAUDRATE,
+                timeout=2000,
+            )
+
+            print(
+                f"Using Debug UART{b['debug_uart_id']} on rx {b['debug_uart_rx']} tx {b['debug_uart_tx']} pins"
+            )
 
     def _init_power_monitor(self):
         """Find any INA226/INA238 on I2C. None fitted is normal (Lutris, Oct 2026)."""

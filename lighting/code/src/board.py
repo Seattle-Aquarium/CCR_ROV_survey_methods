@@ -52,6 +52,9 @@ QTPY = {
 
 # Development QtPy at APL
 QTPY_APL_DESKTOP = {
+    # This configuration uses a QtPy connected to a Sparkfun RS485 transceiver
+    # The transceiver has an explicit TX pin which must be ttoggled,
+    # the TX enable also enables an RX suppression, so local_echo can be false
     "name": "qtpy",
     "uart_id": 1,
     "uart_tx": None,  # None = use MicroPython's default for the board (GPIO20)
@@ -65,7 +68,7 @@ QTPY_APL_DESKTOP = {
     "i2c_id": 1,
     "i2c_sda": 22,  # STEMMA QT
     "i2c_scl": 23,
-    "local_echo": True,  # The QtPy can't run the RTS signal on the transceiver
+    "local_echo": False,
 }
 
 
