@@ -1061,26 +1061,64 @@ def test_adding_a_site_lands_where_the_site_gets_named():
     assert "prompt(" not in app_code(),         "a window.prompt is back; a standalone PWA may simply refuse to show one"
 
 
-def test_the_site_block_has_a_way_out():
-    """Setup's first two sections are a site's; everything after is the day's.
-
-    Somebody who has just added a site has to name it, code it, anchor it and
-    then go -- not scroll on past the vessel, the crew, three software
-    versions and two checklists hunting for the way back. So the way out sits
-    at the end of the site's own fields, which is also the point at which to
-    say that the rest of the page belongs to the day.
-    """
+def view_block(name: str) -> str:
+    """The markup of one view, its <section> to its </section>."""
     src = app_source()
-    cleared = src.index('id="btn-anchor-clear"')
-    out = src.index('id="btn-site-done"')
-    crew = src.index("<h2>Vessel and crew</h2>")
-    assert cleared < out < crew,         "the way out is not at the end of the site's own fields"
+    at = src.index(f'id="v-{name}"')
+    opened = src.rindex("<section", 0, at)
+    return src[opened:src.index("\n  </section>", opened)]
 
+
+def test_setup_ends_with_the_way_out():
+    """The way out is the last thing on Setup, after the pre-flight list.
+
+    It used to sit at the end of the site's own fields, on the theory that a
+    new site needs naming, coding and anchoring and nothing more. That is not
+    the order the day runs in. The vehicle, the crew, the software versions,
+    the camera sync and the pre-flight list all have to be so before a
+    transect starts, and a way out placed above them is an invitation to
+    start without them. Last, then -- and everything above it is what
+    pressing it asserts.
+    """
+    setup = view_block("setup")
+    assert 'id="btn-site-done"' in setup, "the way out has left Setup"
+    assert setup.index('id="pre"') < setup.index('id="btn-site-done"'),         "the way out comes before the pre-flight list"
+    assert "<h2>" not in setup[setup.index('id="btn-site-done"'):],         "a section was added below the way out; it has to be the last thing there"
+
+    src = app_source()
     wiring = re.search(r"\$\('#btn-site-done'\)\.addEventListener\([^;]*;", src)
     assert wiring and "showView('transects')" in wiring.group(0),         "the way out does not lead to the transects"
 
     paint = block_after(src, "function paintCode() {")
     assert "btn-site-done" in paint and "s.name" in paint,         "the button never names the site it is about to start logging to"
+
+
+def test_the_post_flight_list_is_on_the_export_page():
+    """Pre-flight before, post-flight after, and the pages agree.
+
+    Post-flight sat directly under pre-flight at the foot of Setup, which put
+    the last thing done on a dive on the page you open before the first one.
+    It is on Export now, under Checks, beside the app's own audit of the file
+    it is the last step before: the end of the day in one place.
+    """
+    setup, export = view_block("setup"), view_block("export")
+    assert 'id="pre"' in setup, "the pre-flight list has left Setup"
+    assert 'id="post"' not in setup, "the post-flight list is still on Setup"
+    assert 'id="post"' in export, "the post-flight list is not on Export"
+    assert export.index("<h2>Checks</h2>") < export.index('id="post"') < export.index('id="issues"'),         "post-flight belongs under Checks, ahead of the app's own findings"
+
+    # Each view builds the list it shows. Build one into a section that is not
+    # the view's own and it is a query away from returning null one day.
+    src = app_source()
+    ex = block_after(src, "function renderExport() {")
+    st = block_after(src, "function renderSetup() {")
+    assert "POST" in ex, "Export does not build or read the post-flight list"
+    assert "POST" not in st, "Setup is still reaching into the post-flight list"
+    assert "PRE" in st, "Setup no longer builds the pre-flight list"
+
+    # Moving it must not drop it out of the file.
+    plan = block_after(src, "function buildPlan() {")
+    assert "preflight:" in plan and "postflight:" in plan,         "a checklist stopped being written out"
 
 
 # -------------------------------------------------------- a pause says why

@@ -370,16 +370,6 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     </p>
     <button class="sec quiet" id="btn-anchor-clear" type="button" style="margin-top:8px">Clear the anchor</button>
 
-    <!-- The end of the site's own fields, and the way out of them. Everything
-         above here belongs to whichever site is selected and changes when you
-         switch sites; everything below is the day's. Add another site drops
-         you at the top of this block, and this is where it lets you leave. -->
-    <button class="big ghost" id="btn-site-done" type="button">Log transects here</button>
-    <p class="hint">
-      Everything below is the day's rather than this site's &mdash; filled in once,
-      in the morning, and the same at every site you visit.
-    </p>
-
     <h2>Vessel and crew</h2>
     <label>Vehicle</label>
     <div class="seg" id="f-vehicle" role="group" aria-label="Vehicle">
@@ -423,8 +413,15 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
 
     <h2>Pre-flight</h2>
     <div class="checks" id="pre"></div>
-    <h2>Post-flight</h2>
-    <div class="checks" id="post"></div>
+
+    <!-- The end of Setup and the way out of it. Everything above has to be so
+         before a transect can start: the site named and coded, the anchor
+         down, the vehicle and crew recorded, the cameras synced, the
+         pre-flight list walked. Add another site lands at the top of this
+         page; this is where it lets you leave. Post-flight is not here --
+         it is the last thing done on a dive, so it is on Export with the
+         rest of the end of the day. -->
+    <button class="big ghost" id="btn-site-done" type="button">Log transects here</button>
   </section>
 
   <!-- ========================== TRANSECTS ========================= -->
@@ -455,6 +452,12 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
   <!-- =========================== EXPORT =========================== -->
   <section class="view" id="v-export" aria-label="Export">
     <h2>Checks</h2>
+    <!-- The post-flight list, which used to sit at the foot of Setup. It is
+         the last thing done on a dive and this is the last page of the day,
+         so it belongs next to the file it is the last step before -- and
+         under the same heading as the app's own audit of that file, which
+         follows it. -->
+    <div class="checks" id="post"></div>
     <ul class="issues" id="issues"></ul>
     <h2>Write it out</h2>
     <p class="hint">
@@ -1355,13 +1358,9 @@ function renderSetup() {
   $('#f-tz').value = S.timezone;
   $$('#f-vehicle button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === S.vehicle)));
 
-  if (!$('#pre').children.length) {
-    buildChecks($('#pre'), PRE, 'pre');
-    buildChecks($('#post'), POST, 'post');
-  }
+  if (!$('#pre').children.length) buildChecks($('#pre'), PRE, 'pre');
   renderAnchor();
   PRE.forEach((_, i) => { $(`#pre-${i}`).checked = !!S.pre[i]; });
-  POST.forEach((_, i) => { $(`#post-${i}`).checked = !!S.post[i]; });
 
   const note = $('#syncnote');
   if (!S.synced_at) {
@@ -2674,6 +2673,11 @@ function noteColumn(t) {
 }
 
 function renderExport() {
+  // Post-flight is built and read here rather than in renderSetup, so that
+  // each of the two lists is put together by the view that shows it.
+  if (!$('#post').children.length) buildChecks($('#post'), POST, 'post');
+  POST.forEach((_, i) => { $(`#post-${i}`).checked = !!S.post[i]; });
+
   const ul = $('#issues');
   const found = problems();
   ul.innerHTML = '';

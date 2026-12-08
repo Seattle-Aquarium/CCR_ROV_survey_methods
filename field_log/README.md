@@ -206,11 +206,18 @@ another site**, then **Setup** to name and code and anchor it, then back to
 **Transects**.
 
 Rather than move those three fields onto the Sites page, the sequence they sit
-in is made explicit. **Add another site** lands you at the top of them with the
-picker focused, and **Log transects at …** at the foot of them takes you on, so
-the path through a new site is a path rather than something you have to know.
-The button is always there, which means the day's *first* site works the same
-way: the app opens on Setup, you fill it in, the same button leads out.
+in is made explicit. **Add another site** lands you at the top of Setup with the
+picker focused, and **Log transects at …** at the very foot of the page takes
+you on, so the path through a new site is a path rather than something you have
+to know. The button is always there, which means the day's *first* site works
+the same way: the app opens on Setup, you fill it in, the same button leads out.
+
+It sits at the *end* of Setup rather than at the end of the site's own fields,
+which is where it started. A new site does only need naming, coding and
+anchoring — but that is not the order the day runs in. The vehicle, the crew,
+the software versions, the camera sync and the pre-flight list all have to be
+so before a transect starts, and a way out placed above them is an invitation
+to start without them. Everything above the button is what pressing it asserts.
 
 Moving the fields themselves is still the more thorough answer — it would put
 the site code on the row that is already showing you a bare `T1` — and it has
@@ -218,9 +225,14 @@ not been done.
 
 ### Setup
 
-Once the anchor is set and before the ROV goes in: date, project, site, the
-anchor position, vehicle, vessel, crew, software versions. Sync the cameras from
-the phone and tap **Cameras synced**.
+Everything that has to be true before a transect starts, in the order it
+happens: date, project, site and site code, the anchor position, vehicle,
+vessel, crew, software versions, the camera sync — tap **Cameras synced** after
+syncing them from this phone — and the pre-flight checklist. **Log transects
+at …** at the foot of the page is the way on.
+
+Post-flight is *not* here. It is the last thing done on a dive, so it is on
+**Export**, with the rest of the end of the day.
 
 #### The anchor
 
@@ -491,7 +503,12 @@ inside the opt-in, so tiles cannot start being fetched by accident.
 
 ### Export
 
-Lists what is wrong before it lists what to do about it — errors
+The end of the day in one place. **Checks** opens with the post-flight list —
+moved here from the foot of Setup, because the last thing done on a dive does
+not belong on the page you open before the first one — and then the app's own
+audit of the file.
+
+That audit lists what is wrong before it lists what to do about it — errors
 (things `survey.py` will refuse, or that would file imagery wrongly) above
 notes (things worth knowing). Then **Share**, which hands `surveys.json` to the
 iOS/Android share sheet, or **Download**, or **Copy the JSON** as a last resort.
@@ -645,9 +662,11 @@ than in the field. It checks that:
   on Setup;
 * adding a site lands on Setup with the site unnamed, rather than asking in a
   `window.prompt` that a standalone PWA may refuse to show at all;
-* the way out of the site's own fields sits at the end of them rather than
-  below the day's, leads to the transects, and names the site it is about to
-  log to;
+* the way out is the last thing on Setup, below the pre-flight list rather than
+  above it, leads to the transects, and names the site it is about to log to;
+* the post-flight list is on Export under Checks and ahead of the app's own
+  findings, Setup keeps the pre-flight one, each view builds the list it shows,
+  and neither list fell out of the written file in the move;
 * and nothing is loaded from a CDN.
 
 There is no JavaScript test runner in this repository, so the app's own logic —
