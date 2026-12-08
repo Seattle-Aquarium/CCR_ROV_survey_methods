@@ -130,6 +130,47 @@ To try it without Pages, serve the repository root over HTTPS, or over plain
 HTTP on `localhost` — browsers treat `localhost` as secure, so geolocation and
 the service worker both work there, which is how it was developed.
 
+### Testing on a real phone before that
+
+Three ways, in order of how much of the app you get.
+
+**Over the LAN — no setup, most of the app.** From inside `field_log/`, serve
+it bound to the network instead of to localhost:
+
+```powershell
+python -m http.server 8723 --bind 0.0.0.0
+```
+
+then open `http://<the-laptop's-ip>:8723/` on the phone, both on the same
+Wi-Fi (`ipconfig` gives you the address). Windows asks once whether to let Python through the firewall:
+private networks only is enough. You get the clock, the forms, the transect
+flow, the maps and the export — but **no position** and **no offline install**,
+because plain HTTP to an IP address is not a secure context, so geolocation is
+blocked and the service worker refuses to register.
+
+**Over USB — the whole app, Android only.** Chrome's port forwarding makes the
+phone see the laptop's `localhost`, and `localhost` counts as secure wherever
+it appears, so position and the offline cache both work:
+
+1. Phone: Settings → Developer options → USB debugging on, then plug it in.
+2. Laptop Chrome: `chrome://inspect` → *Port forwarding…* → add `8723` →
+   `localhost:8723`, tick *Enable port forwarding*.
+3. Phone: open `http://localhost:8723/`.
+
+The localhost-bound server is enough for this; no firewall change.
+
+**Over a tunnel — the whole app, any phone.** An HTTPS URL in one command,
+no account:
+
+```powershell
+cloudflared tunnel --url http://localhost:8723
+```
+
+It prints a `https://….trycloudflare.com` address the phone can open from
+anywhere, which is also the only one of the three that lets you test *adding to
+the home screen*. The URL is public while the tunnel runs — there is no data in
+the app, but it is the app on the open internet, so stop it when you are done.
+
 ## The four views
 
 **Setup**, **Transects**, **Sites**, **Export** — roughly the order a day goes in.
@@ -272,7 +313,8 @@ so at startup and keeps the day in memory instead.
 
 ### Site codes and transect ids
 
-Project and site are pickers, not free text boxes. The roster comes from
+Project and site are pickers, not free text boxes. The sites live in
+[`sites.csv`](sites.csv) next to the app, and the list in there came from
 `survey_log/ROV_survey_flights.csv` — 325 flights, so these are the names that
 have really been used. That log holds "Centennial Park", "Centennial Park -
 Sirens of Spring monument" and "Centennial Park - Pocket Beach" as three
@@ -299,6 +341,42 @@ on purpose — a guessed code travels into the telemetry and into the image
 classification and nothing downstream will ever question it. Type one once on
 the phone and it is remembered for that site. The Export screen says which
 sites still have none.
+
+#### The roster is a spreadsheet
+
+`sites.csv` is three columns and a header:
+
+```csv
+region,site,code
+Elliott Bay,Centennial Park,CNL
+Elliott Bay,Magnolia,
+```
+
+Open it in Excel, or read it with `read.csv`, fill in the codes you know, save
+it. `region` is only the group heading in the picker. A blank `code` is fine
+and means the numbering runs across the whole day for that site until somebody
+types one on the phone. `#` at the start of a line is a comment, the header is
+skipped, and quoted fields are read properly — so a site called
+`"Anacortes, Burrows Island"` survives a trip through a spreadsheet.
+
+It is a separate file because the roster is the one part of this app that
+somebody who is not editing the app needs to change: a season adds sites, a
+site finally earns a code. There is deliberately **no second copy inside
+`index.html`**. A baked-in fallback would keep the picker full when the file
+cannot be read, and it would also be the copy that is quietly a season out of
+date on the one day it got used. If the file is missing the picker says
+`No sites.csv` and sends you to *Another site…*, which is honest and still
+logs the day.
+
+The file is in the service worker's precache list alongside `index.html`, so
+with the network off it is exactly as available as the app itself. After you
+edit it, a phone that already has the app picks it up on its second launch with
+signal — the worker serves the cached copy and refreshes in the background.
+Bumping `CACHE` in `sw.js` makes that the *next* launch instead, because a new
+cache name throws the old shell away.
+
+Projects are still a four-item list in `index.html`; there are four of them and
+they do not change with the season.
 
 **Edit** on any row opens the transect: retype a time (six digits, the colons
 are added for you, the same as the desktop program's boxes), add pauses, fill in
@@ -495,7 +573,19 @@ than in the field. It checks that:
 * no mapping library came along, the tile server is the only outside host, and
   every `fetch` stays on this origin;
 * a new version of the app does not throw the fetched tiles away;
-* every file the app serves is in the service worker's offline shell;
+* every file the app serves is in the service worker's offline shell, `sites.csv`
+  included — the roster living in a separate file is only safe on a boat if the
+  worker precaches it, and that failure would pass every test on land;
+* the roster is read from `sites.csv` and nowhere else, so no stale copy of it
+  hides in the HTML;
+* every code in `sites.csv` can be an id — upper case, punctuation-free and
+  unique, since two sites sharing a code would both claim a `_T1`;
+* Centennial Park is still `CNL`, the one code KelpQuest's own ids pin down;
+* the roster still mostly matches the flight record, so a wish list or a
+  misspelling shows up, while a genuinely new site does not fail the suite;
+* the roster reader handles a quoted field, because a spreadsheet writes them;
+* a roster that fails to load says so in the picker rather than looking like an
+  empty site list, and does not hold up the first paint;
 * and nothing is loaded from a CDN.
 
 There is no JavaScript test runner in this repository, so the app's own logic —

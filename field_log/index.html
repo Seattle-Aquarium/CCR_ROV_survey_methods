@@ -843,53 +843,80 @@ function recodeSite(s, oldCode) {
  *  downstream is ever going to question it. Type one once on the phone and
  *  it is remembered for that site.
  *
- *  Pipe-separated because site names contain apostrophes and commas and
- *  nothing else here should have to care.
+ *  The sites themselves live in sites.csv, next to this file, because the
+ *  roster is the one part of the app that somebody who is not editing the
+ *  app needs to change -- a season adds sites, a site finally earns a code
+ *  -- and a spreadsheet is where that work actually happens. There is no
+ *  second copy in here to drift out of step with it.
  * ===================================================================== */
 const PROJECTS = ['Port of Seattle', 'HSIL', 'Olympic Coast', 'Other'];
 
-const SITE_ROSTER = `
-Elliott Bay|Centennial Park|CNL
-Elliott Bay|Sirens of Spring|
-Elliott Bay|Pocket Beach|
-Elliott Bay|Magnolia|
-Elliott Bay|EBM West|
-Elliott Bay|EBM Central|
-Elliott Bay|EBM East|
-Elliott Bay|Elliott Bay Marina breakwater|
-Elliott Bay|Grain Elevator|
-Elliott Bay|N. Grain Elevator|
-Elliott Bay|Grain Elevator - Tire reef|
-Elliott Bay|East Waterway|
-Elliott Bay|Coast Guard Station|
-Elliott Bay|Jack Block Park|
-Elliott Bay|N. Fishing Pier|
-Elliott Bay|Pier 59|
-Elliott Bay|Pier 62|
-Elliott Bay|Centennial Park - Sirens of Spring monument|
-Elliott Bay|Centennial Park - Pocket Beach|
-Central Puget Sound|Jefferson Head|
-Central Puget Sound|Kingston|
-San Juan Islands|Satellite Island|
-San Juan Islands|N. Satellite Island|
-San Juan Islands|Shaw Island|
-San Juan Islands|S. Shaw Island|
-San Juan Islands|Friday Harbor|
-San Juan Islands|Deadman's Bay|
-Strait of Juan de Fuca|Neah Bay|
-Strait of Juan de Fuca|Neah Bay - Mushroom rock|
-Strait of Juan de Fuca|Neah Bay - South of Mushroom rock|
-Strait of Juan de Fuca|Neah Bay - Seal Rock|
-Strait of Juan de Fuca|Neah Bay - Wadaah (RF site 5)|
-Strait of Juan de Fuca|Mushroom Rock|
-Strait of Juan de Fuca|Koitlah Pt|
-Strait of Juan de Fuca|Tatoosh Island|
-Fidalgo Island|Anacortes - Burrows Island|
-Other|Cathlamet|
-`.trim().split('\n').map((line) => {
-  const [region, name, code] = line.split('|');
-  return { region, name, code: code || '' };
-});
+const SITES_FILE = './sites.csv';
+let SITE_ROSTER = [];
+let rosterState = 'loading';            // loading | ok | missing
+
+/** Read sites.csv into the roster.
+ *
+ *  A real CSV reader rather than a split on commas, because the whole point
+ *  of the file is that it opens in Excel, and Excel quotes: give it a site
+ *  called Anacortes, Burrows Island and it writes that field back as
+ *  "Anacortes, Burrows Island", which a naive split turns into two
+ *  half-sites and a dropped code.
+ */
+function parseSiteCsv(text) {
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  const endField = () => { row.push(field); field = ''; };
+  const endRow = () => { endField(); rows.push(row); row = []; };
+  const s = String(text).replace(/\r\n?/g, '\n');
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (quoted) {
+      if (c !== '"') { field += c; continue; }
+      if (s[i + 1] === '"') { field += '"'; i += 1; continue; }   // "" is one quote
+      quoted = false;
+    } else if (c === '"' && field === '') { quoted = true; }
+    else if (c === ',') { endField(); }
+    else if (c === '\n') { endRow(); }
+    else { field += c; }
+  }
+  if (field !== '' || row.length) endRow();
+
+  const out = [];
+  for (const r of rows) {
+    const region = (r[0] || '').trim();
+    const name = (r[1] || '').trim();
+    // Comments, the header row, and the trailing blank lines a spreadsheet
+    // leaves behind are all of them not sites.
+    if (!name || region.startsWith('#') || /^region$/i.test(region)) continue;
+    out.push({ region: region || 'Other', name, code: cleanCode(r[2]) });
+  }
+  return out;
+}
+
+/** Fetch the roster, then repaint the pickers with it.
+ *
+ *  Offline this comes out of the service worker's cache from alongside
+ *  index.html, so on a boat the list is exactly as available as the app
+ *  itself. Opened straight off a disk as a file:// page there is no fetch to
+ *  be made at all: the roster stays empty, the site picker says as much, and
+ *  typing a site by hand works the way it always has. Nothing here is
+ *  allowed to hold up the first paint -- a roster that has not arrived is a
+ *  shorter menu, not a broken app.
+ */
+async function loadRoster() {
+  try {
+    const res = await fetch(SITES_FILE, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`${SITES_FILE} ${res.status}`);
+    const found = parseSiteCsv(await res.text());
+    if (!found.length) throw new Error(`no sites in ${SITES_FILE}`);
+    SITE_ROSTER = found;
+    rosterState = 'ok';
+  } catch {
+    rosterState = 'missing';
+  }
+  paintChoices();
+}
 
 /** Site codes typed on this phone, by site name. */
 const CODES_KEY = 'ccr-field-log/site-codes';
@@ -1198,10 +1225,32 @@ function renderList() {
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-const OTHER = '\u0000other';
+/** The value on the "Another project / site…" row of each picker.
+ *
+ *  Plain ASCII on purpose. This used to be '\u0000other', which looked like
+ *  the safest possible sentinel and was the opposite: these options are
+ *  written with innerHTML, innerHTML goes through the HTML parser, and the
+ *  parser replaces a NULL with U+FFFD. So the value read back off the select
+ *  was never the value written into it, every `!== OTHER` test was therefore
+ *  always true, and picking "Another site…" did not open the box to type one
+ *  in -- it quietly recorded "<U+FFFD>other" as the name of a site. That is
+ *  also why the comparison goes through isOther now rather than ===: the old
+ *  spellings are still matched, so a phone carrying one in its remembered
+ *  list is cleaned up the next time it reads it.
+ */
+const OTHER = '__other__';
+const isOther = (v) => v === OTHER || /^[\u0000\uFFFD]other$/.test(String(v ?? ''));
 
 function seenValues() {
-  try { return JSON.parse(store.get(SEEN_KEY) || '{}'); } catch { return {}; }
+  let seen;
+  try { seen = JSON.parse(store.get(SEEN_KEY) || '{}'); } catch { return {}; }
+  // Strip any sentinel that an older build recorded as though somebody had
+  // typed it. Done on read rather than by migrating storage: it costs
+  // nothing, it cannot lose a real entry, and it fixes a phone in place.
+  for (const k of Object.keys(seen)) {
+    if (Array.isArray(seen[k])) seen[k] = seen[k].filter((v) => !isOther(v));
+  }
+  return seen;
 }
 
 /** The project and site pickers, and what the ids will look like.
@@ -1236,7 +1285,13 @@ function paintChoices() {
   const extraSites = (seen.site || []).filter((v) => !onRoster.has(v));
   const here = site().name;
   const sOn = here && !onRoster.has(here) && !extraSites.includes(here);
-  $('#f-site').innerHTML = opt('', 'Choose a site')
+  // The roster lands a moment after the first paint, and on a file:// page
+  // it never lands at all. Either way the picker says which of those it is,
+  // rather than sitting there looking like a site list that lost its sites.
+  const sitePrompt = rosterState === 'ok' ? 'Choose a site'
+    : rosterState === 'loading' ? 'Loading sites\u2026'
+      : 'No sites.csv \u2014 use Another site\u2026';
+  $('#f-site').innerHTML = opt('', sitePrompt)
     + regions.map((g) =>
       `<optgroup label="${esc(g.region)}">${g.names.map((v) => opt(v)).join('')}</optgroup>`).join('')
     + (extraSites.length
@@ -2778,7 +2833,7 @@ function bindFields() {
   bind('#f-date', (v) => { S.date = v; });
   const pickOther = (sel, box) => {
     $(sel).addEventListener('change', (e) => {
-      if (e.target.value !== OTHER) return;
+      if (!isOther(e.target.value)) return;
       const el = $(box);
       el.style.display = '';
       el.value = '';
@@ -2790,7 +2845,7 @@ function bindFields() {
 
   const setProject = (v) => { S.project = String(v).trim(); remember('project', v); save(); renderAll(); };
   $('#f-project').addEventListener('change', (e) => {
-    if (e.target.value !== OTHER) setProject(e.target.value);
+    if (!isOther(e.target.value)) setProject(e.target.value);
   });
   $('#f-project-other').addEventListener('change', (e) => setProject(e.target.value));
 
@@ -2808,7 +2863,7 @@ function bindFields() {
     save(); renderAll();
   };
   $('#f-site').addEventListener('change', (e) => {
-    if (e.target.value !== OTHER) setSite(e.target.value);
+    if (!isOther(e.target.value)) setSite(e.target.value);
   });
   $('#f-site-other').addEventListener('change', (e) => setSite(e.target.value));
 
@@ -2951,6 +3006,7 @@ function init() {
   bindFields();
   paintBasemapButtons();
   paintSuggestions();
+  loadRoster();
   renderAll();
   paintClockNote();
   startGeo();

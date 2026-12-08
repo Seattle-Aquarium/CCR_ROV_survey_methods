@@ -745,42 +745,259 @@ def test_a_site_with_no_code_keeps_numbering_across_the_day():
     assert "transectId(code" not in fallback, "the fallback has no code to use"
 
 
-def test_the_roster_invents_no_site_codes():
-    """A guessed code is worse than a blank one.
+SITES_CSV = HERE / "sites.csv"
 
-    It travels into the telemetry and into the image classification, and
-    nothing downstream questions it. Only codes with evidence behind them
-    belong in the shipped roster: CNL appears in KelpQuest's own ids
-    (CNL_S24_T3) and the user named it. Everything else is typed once on
-    the phone by somebody who knows.
+
+def roster_rows() -> list[dict]:
+    """sites.csv as Python's csv module reads it.
+
+    Which is also how Excel, and R's ``read.csv``, and the app's own reader
+    read it -- that agreement is the whole reason the roster is a CSV. If
+    this helper raises, the file is malformed and none of them would agree.
     """
-    src = app_source()
-    roster = src.split("const SITE_ROSTER = ", 1)[1].split("`", 2)[1]
-    rows = [r.split("|") for r in roster.strip().splitlines()]
-    assert len(rows) > 20, "the roster lost its sites"
-    assert all(len(r) == 3 for r in rows), "every row is region|name|code"
+    import csv
+    with SITES_CSV.open(encoding="utf-8-sig", newline="") as fh:
+        rows = [r for r in csv.reader(fh) if r and not r[0].lstrip().startswith("#")]
+    head, *body = rows
+    assert [c.strip() for c in head[:3]] == ["region", "site", "code"], \
+        f"sites.csv header should be region,site,code; found {head}"
+    return [
+        {"region": r[0].strip(), "site": r[1].strip(),
+         "code": (r[2].strip() if len(r) > 2 else "")}
+        for r in body if len(r) > 1 and r[1].strip()
+    ]
 
-    filled = {r[1]: r[2] for r in rows if r[2]}
-    assert filled == {"Centennial Park": "CNL"}, \
-        f"only evidenced codes may ship; found {filled}"
 
-    names = [r[1] for r in rows]
-    assert len(set(names)) == len(names), "a site is on the roster twice"
+def app_code() -> str:
+    """index.html with its comments stripped out.
+
+    For the tests that must not match prose. Crude -- it cannot tell a ``//``
+    inside a string from a comment -- but all that is asked of it is that the
+    site names inside the roster's own explanation do not read as a second
+    roster.
+    """
+    src = re.sub(r"/\*.*?\*/", " ", app_source(), flags=re.S)
+    return re.sub(r"^\s*//.*$", " ", src, flags=re.M)
 
 
-def test_the_roster_sites_are_ones_that_were_really_visited():
-    """The roster comes from the flight log, not from imagination."""
-    log = HERE.parent / "survey_log" / "ROV_survey_flights.csv"
+def test_the_roster_is_a_file_and_not_the_app():
+    """Adding a site must not mean editing 130 kB of HTML.
+
+    The roster is the one part of this app that somebody who is not editing
+    the app has to change: a season adds sites, a site finally earns a code.
+    So it is a spreadsheet sitting next to index.html.
+
+    And there is deliberately no copy of it left inside index.html. A
+    baked-in fallback list would be tempting -- it would keep the picker full
+    on a file:// page -- but it would also be the copy that is quietly a
+    season out of date, and it would be the one in use on exactly the day
+    somebody opened the app the wrong way.
+    """
+    assert SITES_CSV.exists(), "sites.csv is gone"
+    rows = roster_rows()
+    assert len(rows) > 20, f"the roster lost its sites; {len(rows)} left"
+
+    src = app_code()
+    assert "SITE_ROSTER = []" in src, \
+        "the roster is no longer read from the file at startup"
+    planted = sorted({r["site"] for r in rows if r["site"] in src})
+    assert not planted, f"index.html still carries its own copy of {planted}"
+
+
+def test_the_roster_codes_are_usable_as_ids():
+    """What the spreadsheet holds has to survive becoming an id.
+
+    This test used to assert the exact set of codes, which was right while
+    the roster was source that only this repository edited, and is wrong now
+    the file exists precisely so that somebody can go and fill those codes
+    in. So what is checked is no longer *which* codes are there but that
+    every one of them can be an id.
+
+    Upper case and punctuation-free, because ``cleanCode`` strips anything
+    else and a code that gets silently rewritten is a code that no longer
+    matches the one in the telemetry. Unique, because the numbering restarts
+    at each site: two sites sharing a code both produce a T1, and
+    ``survey.py`` rejects the day for a duplicate transect name.
+    """
+    rows = roster_rows()
+
+    for r in rows:
+        if not r["code"]:
+            continue
+        assert re.fullmatch(r"[A-Z0-9]+(_[A-Z0-9]+)*", r["code"]), (
+            f"{r['site']} has code {r['code']!r}; a code has to survive "
+            f"cleanCode unchanged -- upper case, digits and _ only")
+
+    codes = [r["code"] for r in rows if r["code"]]
+    dupes = sorted({c for c in codes if codes.count(c) > 1})
+    assert not dupes, (
+        f"two sites share the code {dupes}; numbering restarts per site, so "
+        f"both would claim the same _T1 and the day would be rejected")
+
+    names = [r["site"] for r in rows]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    assert not twice, f"{twice} is on the roster twice"
+
+
+def test_centennial_park_keeps_the_code_kelpquest_knows_it_by():
+    """The one code with evidence behind it must not drift.
+
+    CNL is not a choice this repository gets to make: KelpQuest's own ids
+    already read CNL_S24_T3, and anything logged under another code for
+    Centennial Park joins to nothing. Every other code in the file is blank
+    until somebody who knows fills it in -- a guessed code is worse than no
+    code, because it travels into the telemetry and into the image
+    classification and nothing downstream ever questions it.
+    """
+    codes = {r["site"]: r["code"] for r in roster_rows()}
+    assert codes.get("Centennial Park") == "CNL", \
+        f"Centennial Park is CNL in KelpQuest's ids; sites.csv says " \
+        f"{codes.get('Centennial Park')!r}"
+
+
+def test_the_roster_stays_grounded_in_the_flight_record():
+    """The roster came out of the flight log and should still mostly be it.
+
+    Not all of it. sites.csv exists to be edited, and a season's first visit
+    to a new place is a legitimate row that no flight record can yet contain.
+    What this catches is the other thing: a wish list pasted in wholesale, or
+    a name misspelt so that it joins to nothing downstream. Hence a
+    proportion rather than a rule, and a failure that names the strangers so
+    a typo is obvious on sight.
+    """
+    log = ROOT / "survey_log" / "ROV_survey_flights.csv"
     if not log.exists():                       # not every checkout has it
         return
     import csv
     with log.open(encoding="utf-8-sig") as fh:
         flown = {(r["location"] or "").strip() for r in csv.DictReader(fh)}
+    rows = roster_rows()
+    strangers = sorted(r["site"] for r in rows if r["site"] not in flown)
+    assert len(strangers) <= len(rows) // 5, (
+        f"{len(strangers)} of {len(rows)} roster sites appear in no flight "
+        f"record: {strangers}")
+
+
+def test_the_roster_reader_is_a_csv_reader():
+    """A spreadsheet quotes, so the reader has to unquote.
+
+    The file is meant to be opened in Excel, and the moment a site is called
+    ``Anacortes, Burrows Island`` Excel writes that field back wrapped in
+    quotes. A split on commas turns it into two half-sites and drops the
+    code, and does so silently, in the one list the operator is trusting to
+    be the easy path.
+    """
+    body = block_after(app_source(), "function parseSiteCsv(text) {")
+    for naive in (".split(',')", '.split(",")', ".split(/,/"):
+        assert naive not in body, \
+            f"{naive} in the reader loses any site name with a comma in it"
+    assert "quoted" in body, "nothing in the reader tracks a quoted field"
+
+
+def test_the_roster_is_there_when_the_network_is_not():
+    """Moving the roster out of index.html moved it out of the app's reach.
+
+    index.html survives a day with no signal because the worker precaches
+    it. sites.csv now has to be precached too, or the first launch on a boat
+    comes up with an empty site picker having worked perfectly on the dock --
+    the worst version of this failure, because it passes every test on land.
+
+    The cache name has to move with it: that is what makes a phone already
+    holding the old shell throw it away and fetch the new file.
+    """
+    sw = (HERE / "sw.js").read_text(encoding="utf-8")
+    shell = sw.split("const SHELL = [", 1)[1].split("]", 1)[0]
+    assert "'./sites.csv'" in shell, "sites.csv is not precached for offline"
+
+    ver = re.search(r"const CACHE = 'ccr-field-log-v(\d+)'", sw)
+    assert ver and int(ver.group(1)) >= 3, (
+        "the cache name must be bumped when a shell file is added, or a phone "
+        "holding the old shell never goes looking for sites.csv")
+
+
+def test_a_roster_that_does_not_arrive_says_so():
+    """An empty picker must not read as a short picker.
+
+    The roster is fetched now, so it can fail: a file:// page makes no fetch
+    at all, and a deploy can drop the file. Both leave the site list empty,
+    and an empty list still headed "Choose a site" reads as the app being
+    broken rather than one file being absent. So the prompt carries the
+    state, and the way round it -- typing the site -- stays one tap away.
+    """
+    body = block_after(app_source(), "function paintChoices() {")
+    assert "No sites.csv" in body, "a missing roster is never named to the operator"
+    assert "Another site" in body, "the way round a missing roster is not offered"
+
+    # Not just "the words are in the function somewhere": the prompt has to be
+    # chosen from the state and then actually handed to the picker. Checking
+    # for the strings alone passes happily on a prompt computed and dropped.
+    stmt = body.split("const sitePrompt =", 1)[1].split(";", 1)[0]
+    assert "rosterState" in stmt,         "the site prompt is a constant; nothing makes it follow the roster"
+    assert "opt('', sitePrompt)" in body,         "the prompt is worked out and then not given to the picker"
+
+    load = block_after(app_source(), "async function loadRoster() {")
+    assert "rosterState = 'missing'" in load, "a failed fetch leaves no state behind"
+    assert "rosterState = 'ok'" in load, "a good fetch leaves no state behind"
+    assert "paintChoices()" in load, "the roster arrives and nothing repaints"
+
+
+def test_the_pickers_other_row_can_actually_be_picked():
+    """The sentinel on that row has to survive the HTML parser.
+
+    The options are written with innerHTML, and the HTML parser replaces a
+    NULL with U+FFFD. A '\u0000other' sentinel therefore came back off the
+    select as something it had never been set to, every ``!== OTHER`` test was
+    always true, and choosing "Another site..." did not open the box to type
+    one in: it recorded U+FFFD-other as the name of a site, and the remembered
+    list on the phone grew an entry that nobody could have typed.
+
+    That row is the whole way round the roster, and the roster now lives in a
+    file that can be absent, so it is not allowed to be the broken one.
+    """
     src = app_source()
-    roster = src.split("const SITE_ROSTER = ", 1)[1].split("`", 2)[1]
-    for row in roster.strip().splitlines():
-        name = row.split("|")[1]
-        assert name in flown, f"{name!r} is on the roster but in no flight record"
+    found = re.search(r"const OTHER = '([^']*)';", src)
+    assert found, "the sentinel is gone"
+    raw = found.group(1)
+    # Printable ASCII *and spelt* as printable ASCII. An escape in the literal
+    # is the bug all over again: '\u0000other' reads as perfectly innocent
+    # source, and the character it denotes is the one the parser rewrites.
+    assert not re.search(r"[^\x20-\x7e]|\\", raw), (
+        f"OTHER is {raw!r}; a sentinel written out through innerHTML has to be "
+        f"literal printable ASCII, with no escape, or the HTML parser rewrites "
+        f"it and the value read back off the select is not the one written")
+
+    impl = re.search(r"const isOther = .*", src).group(0)
+    for old_spelling in ("u0000", "uFFFD"):
+        assert old_spelling in impl, (
+            f"isOther does not match the old {old_spelling} sentinel, so a "
+            f"phone that recorded one never sheds it")
+
+    # Nothing in the handlers may compare against the sentinel directly: the
+    # value coming off a select is not reliably the value that was written.
+    binds = block_after(src, "function bindFields() {")
+    assert "OTHER" not in binds, (
+        "a picker still tests its value against the sentinel; go through "
+        "isOther, which also catches the spelling an older build stored")
+    assert binds.count("isOther(") >= 3, (
+        "both pickers and the free-text reveal all have to go through isOther")
+
+    seen = block_after(src, "function seenValues() {")
+    assert "isOther" in seen,         "a phone that already recorded the old sentinel never sheds it"
+
+
+def test_the_roster_does_not_hold_up_the_first_paint():
+    """A fetch on a boat can hang for the whole timeout.
+
+    Nothing about the roster may sit on the path to a usable screen: the
+    transect that needs starting cannot wait on a site list. So the fetch is
+    started and not awaited, and the first paint happens with whatever is in
+    hand -- which is why paintChoices has to cope with an empty roster.
+    """
+    body = block_after(app_source(), "function init() {")
+    assert "loadRoster();" in body, "the roster is never fetched"
+    assert "await loadRoster" not in body, "the first paint waits on the network"
+    assert body.index("loadRoster();") < body.index("renderAll();"), \
+        "the fetch should be in flight before the first full render, not after"
 
 
 # -------------------------------------------------------- a pause says why
