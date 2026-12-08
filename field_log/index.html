@@ -301,29 +301,22 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
 
 <main>
 
-  <!-- ========================== TRANSECTS ========================= -->
-  <section class="view on" id="v-transects" aria-label="Transects">
-    <div id="bigwrap">
-      <button id="big" type="button">
-        <span id="biglabel">START T1</span>
-        <span class="sub" id="bigsub">tap at the transect's first frame</span>
-        <span class="sweep"></span>
-      </button>
-      <div id="elapsed"></div>
-      <div id="row2">
-        <button class="sec warnish" id="btn-pause" type="button" disabled>Pause</button>
-        <button class="sec notebtn" id="btn-note" type="button">+ Note</button>
-      </div>
-      <button class="sec quiet" id="btn-undo" type="button" disabled>Undo last</button>
-    </div>
-
-    <h2>Today <span id="sitechip" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h2>
-    <ol id="list"></ol>
-    <p class="hint" id="deckhint"></p>
-
-    <h2 id="noteshead">Notes</h2>
-    <ol id="notes"></ol>
-    <p class="hint" id="noteshint"></p>
+  <!-- =========================== SITES ============================ -->
+  <section class="view" id="v-sites" aria-label="Sites">
+    <h2>Sites logged today</h2>
+    <p class="hint">
+      A day can take in more than one site, and this is where you say which one
+      you are logging to. Adding a site starts its own block of transects,
+      numbered from T1 again &mdash; the site code is what keeps them apart, so
+      CNL_T1 and EBM_T1 are different transects and nothing downstream has to
+      guess. A site with no code yet keeps counting on from the last one
+      instead, because two bare T1s in a day are rejected.
+    </p>
+    <canvas id="sitesmap" class="map tall"></canvas>
+    <p class="hint" id="sitesmapnote"></p>
+    <button class="sec quiet basemap-toggle" type="button" aria-pressed="false">Load a basemap</button>
+    <ol id="sitelist" style="list-style:none;padding:0;margin:10px 0 0"></ol>
+    <button class="big ghost" id="btn-addsite" type="button">Add another site</button>
   </section>
 
   <!-- =========================== SETUP ============================ -->
@@ -424,19 +417,29 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     <div class="checks" id="post"></div>
   </section>
 
-  <!-- =========================== SITES ============================ -->
-  <section class="view" id="v-sites" aria-label="Sites">
-    <h2>Sites logged today</h2>
-    <p class="hint">
-      A day can take in more than one site. Adding a site starts a new block of
-      transects; the numbering carries on, because imagery downstream is filed by
-      transect name alone and two sites must never both have a T1.
-    </p>
-    <canvas id="sitesmap" class="map tall"></canvas>
-    <p class="hint" id="sitesmapnote"></p>
-    <button class="sec quiet basemap-toggle" type="button" aria-pressed="false">Load a basemap</button>
-    <ol id="sitelist" style="list-style:none;padding:0;margin:10px 0 0"></ol>
-    <button class="big ghost" id="btn-addsite" type="button">Add another site</button>
+  <!-- ========================== TRANSECTS ========================= -->
+  <section class="view on" id="v-transects" aria-label="Transects">
+    <div id="bigwrap">
+      <button id="big" type="button">
+        <span id="biglabel">START T1</span>
+        <span class="sub" id="bigsub">tap at the transect's first frame</span>
+        <span class="sweep"></span>
+      </button>
+      <div id="elapsed"></div>
+      <div id="row2">
+        <button class="sec warnish" id="btn-pause" type="button" disabled>Pause</button>
+        <button class="sec notebtn" id="btn-note" type="button">+ Note</button>
+      </div>
+      <button class="sec quiet" id="btn-undo" type="button" disabled>Undo last</button>
+    </div>
+
+    <h2>Today <span id="sitechip" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h2>
+    <ol id="list"></ol>
+    <p class="hint" id="deckhint"></p>
+
+    <h2 id="noteshead">Notes</h2>
+    <ol id="notes"></ol>
+    <p class="hint" id="noteshint"></p>
   </section>
 
   <!-- =========================== EXPORT =========================== -->
@@ -465,9 +468,9 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
 </main>
 
 <nav aria-label="Views">
-  <button type="button" data-view="transects" aria-current="page"><span class="dot"></span>Transects</button>
-  <button type="button" data-view="setup"><span class="dot"></span>Setup</button>
   <button type="button" data-view="sites"><span class="dot"></span>Sites</button>
+  <button type="button" data-view="setup"><span class="dot"></span>Setup</button>
+  <button type="button" data-view="transects" aria-current="page"><span class="dot"></span>Transects</button>
   <button type="button" data-view="export"><span class="dot"></span>Export</button>
 </nav>
 

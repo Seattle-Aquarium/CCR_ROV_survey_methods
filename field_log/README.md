@@ -173,7 +173,41 @@ the app, but it is the app on the open internet, so stop it when you are done.
 
 ## The four views
 
-**Setup**, **Transects**, **Sites**, **Export** — roughly the order a day goes in.
+**Sites**, **Setup**, **Transects**, **Export** — widest thing to narrowest:
+where you are, then what the day is, then the transects themselves, then the
+file.
+
+The app still *opens* on Transects, which is third along. The nav's order is for
+finding things; what opens is about the critical path, and the one button that
+has to be under a thumb the moment the app comes up is **START** — the transect
+begins whether or not the phone is ready. A day with nothing in it yet opens on
+Setup instead, there being nothing to start.
+
+### What belongs to the day, and what belongs to a site
+
+There is one active site at a time, and the views each come at it from a
+different side. **Sites** owns *which* site that is — **Log here** switches it,
+**Add another site** appends one — and it is the only place that can.
+**Transects** logs into whichever site is active, and takes that site's code
+when it names the next transect. Between them sits **Setup**, which is really
+two scopes on one page:
+
+* the **day's** fields, shared by every site in it: date, project, vessel, lead,
+  personnel, vehicle, software versions, timezone, the clock sync and the two
+  checklists;
+* and three fields belonging to the **active site** — its name, its code and
+  its anchor.
+
+So the Site and Site code boxes on Setup are not the day's site, they are the
+selected site's, and they change under you when you switch sites. On a one-site
+day — most days — that is invisible, because the first site already exists and
+you never open Sites at all. On a two-site day the sequence is **Sites → Add
+another site**, then **Setup** to name and code and anchor it, then back to
+**Transects**.
+
+Moving those three fields out of Setup and onto the Sites page, next to the site
+they describe, would make the split obvious instead of something you have to
+know. It has not been done.
 
 ### Setup
 
@@ -586,6 +620,12 @@ than in the field. It checks that:
 * the roster reader handles a quoted field, because a spreadsheet writes them;
 * a roster that fails to load says so in the picker rather than looking like an
   empty site list, and does not hold up the first paint;
+* the picker's *Another site…* row can actually be picked — its sentinel has to
+  survive the HTML parser, and once did not;
+* the nav's four views and the four sections in the page are in the same order,
+  so tabbing through them matches what the buttons say;
+* the app opens on Transects however the nav is ordered, and a blank day opens
+  on Setup;
 * and nothing is loaded from a CDN.
 
 There is no JavaScript test runner in this repository, so the app's own logic —

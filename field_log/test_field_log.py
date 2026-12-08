@@ -1000,6 +1000,43 @@ def test_the_roster_does_not_hold_up_the_first_paint():
         "the fetch should be in flight before the first full render, not after"
 
 
+# ------------------------------------------------------------- the views
+
+
+VIEW_ORDER = ["sites", "setup", "transects", "export"]
+
+
+def test_the_views_run_widest_to_narrowest():
+    """Sites, Setup, Transects, Export.
+
+    Where you are, then what the day is, then the transects themselves, then
+    the file. The nav is read across the bottom of a phone, so its order is a
+    claim about how the app is meant to be worked through -- and the sections
+    in the page have to make the same claim, or tabbing through them gives a
+    different sequence from the one the buttons show.
+    """
+    src = app_source()
+    nav = src.split('<nav aria-label="Views">', 1)[1].split("</nav>", 1)[0]
+    assert re.findall(r'data-view="(\w+)"', nav) == VIEW_ORDER,         "the nav buttons are not in the intended order"
+    assert re.findall(r'<section class="view[^"]*" id="v-(\w+)"', src) == VIEW_ORDER,         "the sections in the page run in a different order from the nav"
+
+
+def test_the_app_still_opens_on_the_transects():
+    """Third in the nav, first on screen, and deliberately so.
+
+    The nav's order is for finding things. What opens is about the critical
+    path: the transect is beginning whether or not the phone is ready, so the
+    button that has to be under a thumb when the app comes up is START, not a
+    list of sites. A day with nothing in it yet goes to Setup instead, there
+    being nothing to start.
+    """
+    src = app_source()
+    on = re.findall(r'<section class="view on" id="v-(\w+)"', src)
+    assert on == ["transects"], f"the view open on load is {on}"
+    body = block_after(src, "function init() {")
+    assert "showView('setup')" in body, "a blank day no longer opens on Setup"
+
+
 # -------------------------------------------------------- a pause says why
 
 
