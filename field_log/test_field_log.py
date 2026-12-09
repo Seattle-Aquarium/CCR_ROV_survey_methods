@@ -1345,6 +1345,30 @@ def test_asking_twice_only_asks_once():
     )
 
 
+def test_granting_the_permission_brings_the_badge_back():
+    """Allowing location must not need a reload to take effect.
+
+    A watch that was refused never calls back again. So the tap can fetch one
+    position and set the anchor, and the strip at the top would still read
+    "no fix" for the rest of the day -- and every transect logged after it
+    would be placed on a fix that was already stale, or on none at all. The
+    watch has to be torn down and started again once permission arrives.
+    """
+    code = app_code()
+    watching = block_after(code, "function startGeo() {")
+    assert re.search(r"geoWatch = navigator\.geolocation\.watchPosition\(", watching), (
+        "the watch is not kept, so it can never be replaced"
+    )
+    assert re.search(r"if \(geoWatch !== null\) navigator\.geolocation\.clearWatch\(geoWatch\);",
+                     watching), "starting again would stack a second watch on the first"
+
+    asking = block_after(code, "function askForPosition() {")
+    ok_path = asking[:asking.index("(err) =>")]
+    assert re.search(r"\bstartGeo\(\);", ok_path), (
+        "the position arrives, the anchor is set, and the live feed stays dead"
+    )
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

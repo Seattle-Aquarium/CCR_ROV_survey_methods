@@ -715,6 +715,7 @@ let S = load();
 let lastFix = null;          // the running GNSS fix
 let pendingFix = [];         // stamps still waiting for a position
 let geoError = null;         // why the last position request failed, if it did
+let geoWatch = null;         // the running watch, so a refusal can be undone
 let pressLockUntil = 0;
 
 function load() {
@@ -1025,7 +1026,11 @@ const round = (v, n) => (v == null ? null : Math.round(v * 10 ** n) / 10 ** n);
 
 function startGeo() {
   if (!navigator.geolocation) { paintGps(); return; }
-  navigator.geolocation.watchPosition(
+  // A watch that was refused never calls back again, so granting the
+  // permission afterwards would leave the badge dead until a reload. Tearing
+  // the old one down and starting again is what brings it back.
+  if (geoWatch !== null) navigator.geolocation.clearWatch(geoWatch);
+  geoWatch = navigator.geolocation.watchPosition(
     (p) => {
       lastFix = {
         lat: p.coords.latitude, lon: p.coords.longitude,
@@ -2155,6 +2160,7 @@ function askForPosition() {
         received_ms: Date.now(),
       };
       done(); paintGps(); anchorFromFix();
+      startGeo();                                  // the feed is allowed now
     },
     (err) => {
       geoError = err;
