@@ -714,6 +714,10 @@ than in the field. It checks that:
 * nothing `load()` reaches on the way through is declared after
   `let S = load();`, because a `const` in its dead zone there throws, the catch
   turns it into a blank day, and the first save overwrites the real one;
+* the space after a view's last control is at least a nav button tall, and the
+  nav keeps a dead strip along its top — every view is a scroller whose next
+  pixel down is the nav, so a thumb that overshoots a control the fold cut in
+  half used to land on **Transects**;
 * the way out is the last thing on Setup, below the pre-flight list rather than
   above it, leads to the transects, and names the site it is about to log to;
 * the post-flight list is on Export under Checks and ahead of the app's own

@@ -91,7 +91,13 @@ body.running #banner { display: flex; }
 body.paused #banner { background: var(--warn); }
 
 /* ---- views ------------------------------------------------------- */
-main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 14px 28px; }
+/* The bottom padding is deliberately taller than a nav button. The last
+   control in a view sits at the end of a scroller whose next pixel is
+   the nav, so a thumb that overshoots the button by a few millimetres
+   used to land on TRANSECTS -- Add another site is 62px tall, 44px of
+   it was visible, and everything below that went to the nav instead.
+   This leaves a button's worth of nothing to absorb the overshoot. */
+main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 14px 64px; }
 .view { display: none; }
 .view.on { display: block; }
 h2 { font-size: 13px; letter-spacing: .09em; text-transform: uppercase;
@@ -248,9 +254,14 @@ nav {
   display: grid; grid-template-columns: repeat(4, 1fr);
   border-top: 1.5px solid var(--line); background: var(--bg);
   padding-bottom: env(safe-area-inset-bottom);
+  /* A dead strip along the top. The scroller's last pixel is the nav's
+     first, so without this a thumb that lands just below the fold -- while
+     aiming at a control the fold cut in half -- changes view instead. The
+     nav keeps its overall height; the buttons give up the 10px. */
+  padding-top: 10px;
 }
 nav button {
-  border: 0; background: none; color: var(--body); min-height: 58px;
+  border: 0; background: none; color: var(--body); min-height: 48px;
   font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
 }

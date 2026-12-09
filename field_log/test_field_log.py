@@ -1498,6 +1498,46 @@ def test_nothing_the_boot_reaches_is_declared_too_late():
     )
 
 
+def test_the_last_control_cannot_be_missed_into_the_nav():
+    """Overshooting the last button must hit nothing, not navigation.
+
+    Every view is a scroller whose next pixel down is the nav bar. With only
+    28px of padding after it, the last control sat flush against the nav: a
+    thumb aimed at the lower half of **Add another site** -- 62px tall, 44 of
+    them visible -- landed on TRANSECTS instead, and the tap after that
+    opened whatever transect row was under it. Reported from a real phone.
+
+    So the space after the last control has to be at least a nav button tall.
+    """
+    src = app_source()
+    main_rule = re.search(r"^main \{([^}]*)\}", src, re.M)
+    assert main_rule, "no main rule to check"
+    pad = re.search(r"padding:\s*[\d.]+px\s+[\d.]+px\s+([\d.]+)px", main_rule.group(1))
+    assert pad, "main has no three-value padding to read a bottom from"
+    bottom = float(pad.group(1))
+
+    nav_rule = re.search(r"^nav button \{([^}]*)\}", src, re.M)
+    assert nav_rule, "no nav button rule to compare against"
+    tall = re.search(r"min-height:\s*([\d.]+)px", nav_rule.group(1))
+    assert tall, "nav buttons have no min-height"
+
+    assert bottom >= float(tall.group(1)), (
+        f"main ends {bottom}px after its last control but a nav button is "
+        f"{tall.group(1)}px tall, so a thumb that misses the last button "
+        f"low lands on the nav and changes view"
+    )
+
+    # And a strip of the nav itself has to be dead, because the scroller can
+    # rest with a control cut in half by the fold -- the nav's first pixel.
+    nav_outer = re.search(r"^nav \{([^}]*)\}", src, re.M)
+    assert nav_outer, "no nav rule to check"
+    inset = re.search(r"padding-top:\s*([\d.]+)px", nav_outer.group(1))
+    assert inset and float(inset.group(1)) >= 8, (
+        "the nav's buttons begin at the scroller's very first pixel below "
+        "the fold, so a thumb aiming at a half-cut control changes view"
+    )
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
