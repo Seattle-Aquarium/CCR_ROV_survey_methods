@@ -117,12 +117,57 @@ def test_a_transect_with_no_position_still_opens():
     assert SurveyPlan.load(EXAMPLE).sites[0].transects[1].end_tc == "10:25:02"
 
 
-def test_the_app_writes_the_name_the_flight_folder_needs():
+def test_the_app_shares_the_name_the_flight_folder_needs():
+    """Share hands the file to a destination somebody picks — OneDrive,
+    AirDrop, Teams — so it goes out under the name the flight folder has to
+    hold, and there is no rename at the other end to forget.
+    """
     assert PLAN_FILENAME == "surveys.json"
-    assert f"'{PLAN_FILENAME}'" in app_source(), (
-        f"the app must download the plan as {PLAN_FILENAME}: that is the name "
-        f"rov_imagery_processing looks for in a flight folder"
-    )
+    src = app_source()
+    assert f"const planName = () => '{PLAN_FILENAME}';" in src, (
+        f"the shared file must be named {PLAN_FILENAME}: that is the name "
+        f"rov_imagery_processing looks for at the top of a flight folder")
+
+    # The name that matters is the one the File is built with, not the title
+    # on the share sheet, and not whatever else in here mentions a name.
+    share = block_after(src, "async function shareFile() {")
+    built = re.search(r"new File\(\[text\], (\w+)\(\)", share)
+    assert built and built.group(1) == "planName", (
+        "the shared file is not built with planName(); the share sheet's title "
+        "is not what lands on the other machine")
+
+    # A phone that cannot share files falls back to a download, and that is a
+    # download like any other -- it piles up in the same folder.
+    fallback = re.search(r"downloadFile\([^;]*;", share)
+    assert fallback and "downloadName()" in fallback.group(0),         "the fallback download is not dated"
+
+
+def test_a_download_is_dated_so_two_days_cannot_be_confused():
+    """A download has no destination to be picked, so it piles up.
+
+    Every day's file is called surveys.json, and a Downloads folder holding
+    three of them holds surveys.json, surveys (1).json and surveys (2).json.
+    Telling Tuesday from Wednesday then means opening them, and the failure
+    it invites — the wrong day dropped into a flight folder — is one nothing
+    downstream would ever catch: the times are all plausible. So the date
+    goes in the name, and the day's site codes after it, and the file is
+    recognisable without being opened.
+    """
+    src = app_source()
+    body = block_after(src, "function downloadName() {")
+    assert "S.date" in body, "the download name carries no date"
+    assert "siteCode" in body, "the download name carries no site code"
+    assert ".json" in body, "the download stopped being a .json"
+
+    wiring = re.search(r"\$\('#btn-download'\)\.addEventListener\([^;]*;", src).group(0)
+    assert "downloadName()" in wiring and "planName()" not in wiring,         "the Download button still writes the undated name"
+
+    ex = block_after(src, "function renderExport() {")
+    assert "downloadName()" in ex,         "the button does not say which file it is about to write"
+
+    # The cost of dating it is a rename on the way in, and that is exactly the
+    # step somebody standing on a dock forgets.
+    assert "Rename a dated one back to" in src,         "nothing on the page says the dated file has to be renamed in the end"
 
 
 def test_transect_names_are_unique_across_the_day():

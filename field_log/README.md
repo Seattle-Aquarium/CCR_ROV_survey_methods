@@ -511,7 +511,8 @@ audit of the file.
 That audit lists what is wrong before it lists what to do about it — errors
 (things `survey.py` will refuse, or that would file imagery wrongly) above
 notes (things worth knowing). Then **Share**, which hands `surveys.json` to the
-iOS/Android share sheet, or **Download**, or **Copy the JSON** as a last resort.
+iOS/Android share sheet, or **Download**, which writes a dated copy, or **Copy
+the JSON** as a last resort.
 There is also a tab-separated row per transect for the team's flight-log
 spreadsheet. Its note column carries what was typed on the transect's own Edit
 screen followed by every timestamped note that falls inside it, each with its
@@ -580,10 +581,37 @@ change, and nothing the operator collected is thrown away.
 made-up day, kept as the fixture the tests check against `survey.py` — not a
 record of any flight.
 
-The download is always named `surveys.json`, because that is the name the flight
-folder has to hold and a file the operator must rename is a file that stays
-misnamed. A phone that already has one in Downloads will add its own suffix;
-rename it back when it lands in the flight folder.
+**Share** sends it as `surveys.json`, the name the flight folder has to hold.
+Share goes straight to a destination you pick, so there is nothing to rename at
+the other end. **Download** dates it instead —
+`surveys_2026-12-08_CNL-P59.json`: the day, and the site codes it covers.
+
+That split is deliberate rather than an inconsistency. A download has no
+destination to pick. It lands in Downloads beside every other day's, and three
+files called `surveys.json` become `surveys.json`, `surveys (1).json` and
+`surveys (2).json` — at which point telling Tuesday from Wednesday means opening
+them, and the mistake that invites, the wrong day dropped into a flight folder,
+is one nothing downstream catches, because every time in it is plausible. The
+cost is a rename on the way in, which the Export page says out loud under the
+buttons. Codes are de-duplicated; four or more sites truncate to three and a
+count.
+
+### Getting it off the phone
+
+There is no automatic route — nothing in the app uploads anywhere. Once a day:
+
+* **Share** → OneDrive, AirDrop, Nearby Share, Teams, email. The best of the
+  three, because the file keeps the name the flight folder needs.
+* **Download** → the phone's Downloads, then off by cable or by whatever syncs
+  that folder. Rename it to `surveys.json` on the way in.
+* **Copy the JSON** → paste into a text editor on the laptop and save. Works
+  with no connectivity at all.
+
+It has to end up at the **top level of the flight folder**, named exactly
+`surveys.json` — that is what `plan_path()` in `survey.py` looks for, and what
+both desktop programs read when you point them at the folder. It will also read
+a legacy `utc_plan.json` or `composite_plan.json` already sitting there, but it
+only ever writes the current name.
 
 ## What it does not do
 
@@ -667,6 +695,9 @@ than in the field. It checks that:
 * the post-flight list is on Export under Checks and ahead of the app's own
   findings, Setup keeps the pre-flight one, each view builds the list it shows,
   and neither list fell out of the written file in the move;
+* the *shared* file is built as `surveys.json` — the File's name, not the share
+  sheet's title — while the *download* carries the date and the site codes, the
+  button says which it is about to write, and the page says to rename it;
 * and nothing is loaded from a CDN.
 
 There is no JavaScript test runner in this repository, so the app's own logic —

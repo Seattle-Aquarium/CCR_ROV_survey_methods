@@ -461,12 +461,19 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     <ul class="issues" id="issues"></ul>
     <h2>Write it out</h2>
     <p class="hint">
-      <b>surveys.json</b> drops straight into the flight folder &mdash; it is the file
-      ROV Flight Operations and ROV Imagery Processing read. The spreadsheet row is for
-      the team's flight log.
+      <b>surveys.json</b> goes at the top level of the flight folder, under exactly that
+      name &mdash; it is the file ROV Flight Operations and ROV Imagery Processing read.
+      The spreadsheet row is for the team's flight log instead.
     </p>
     <button class="big" id="btn-share" type="button">Share surveys.json</button>
     <button class="big ghost" id="btn-download" type="button">Download surveys.json</button>
+    <p class="hint">
+      <b>Share</b> sends it under that name, straight to wherever you pick &mdash;
+      OneDrive, AirDrop, Teams. <b>Download</b> dates the name instead, because a
+      Downloads folder collects every day's and three files called the same thing become
+      surveys.json, surveys (1).json and surveys (2).json. Rename a dated one back to
+      <b>surveys.json</b> on its way into the flight folder.
+    </p>
     <button class="big ghost" id="btn-copy" type="button">Copy the JSON</button>
     <button class="big ghost" id="btn-csv" type="button">Copy a spreadsheet row per transect</button>
     <h2>What will be written</h2>
@@ -2675,6 +2682,7 @@ function noteColumn(t) {
 function renderExport() {
   // Post-flight is built and read here rather than in renderSetup, so that
   // each of the two lists is put together by the view that shows it.
+  $('#btn-download').textContent = `Download ${downloadName()}`;
   if (!$('#post').children.length) buildChecks($('#post'), POST, 'post');
   POST.forEach((_, i) => { $(`#post-${i}`).checked = !!S.post[i]; });
 
@@ -2706,6 +2714,27 @@ function renderExport() {
 // back when it lands in the flight folder.
 const planName = () => 'surveys.json';
 
+/** What a download is called, as against what a share is called.
+ *
+ *  Share hands the file to a destination somebody picks, so it goes out as
+ *  surveys.json -- the name the flight folder has to hold, and one less thing
+ *  to get wrong at the other end. A download has nowhere to be picked: it
+ *  lands in Downloads beside every other day's, and three files called
+ *  surveys.json become surveys.json, surveys (1).json and surveys (2).json,
+ *  at which point the only way to tell Tuesday from Wednesday is to open
+ *  them. The date goes in the name and the day's site codes after it, so the
+ *  right one is recognisable without being opened. It has to be renamed back
+ *  on the way into the flight folder, and the hint under the button says so.
+ */
+function downloadName() {
+  const codes = [...new Set(S.sites.map(siteCode).filter(Boolean))];
+  // Four sites in a day is rare and a filename that long is unreadable.
+  const tail = codes.length > 3
+    ? `${codes.slice(0, 3).join('-')}+${codes.length - 3}`
+    : codes.join('-');
+  return `surveys_${S.date || todayISO()}${tail ? `_${tail}` : ''}.json`;
+}
+
 async function shareFile() {
   const text = planText();
   const file = new File([text], planName(), { type: 'application/json' });
@@ -2713,8 +2742,8 @@ async function shareFile() {
     try { await navigator.share({ files: [file], title: planName() }); return; }
     catch (ex) { if (ex && ex.name === 'AbortError') return; }
   }
-  downloadFile(text, planName(), 'application/json');
-  toast('This phone cannot share files -- downloaded instead.');
+  downloadFile(text, downloadName(), 'application/json');
+  toast(`This phone cannot share files -- downloaded as ${downloadName()}.`);
 }
 
 function downloadFile(text, name, type) {
@@ -2973,7 +3002,7 @@ function bindFields() {
   $('#btn-site-done').addEventListener('click', () => showView('transects'));
 
   $('#btn-share').addEventListener('click', shareFile);
-  $('#btn-download').addEventListener('click', () => downloadFile(planText(), planName(), 'application/json'));
+  $('#btn-download').addEventListener('click', () => downloadFile(planText(), downloadName(), 'application/json'));
   $('#btn-copy').addEventListener('click', () => copyText(planText(), 'surveys.json'));
   $('#btn-csv').addEventListener('click', () => copyText(csvText(), `${allTransects().length} row(s)`));
   $('#btn-reset').addEventListener('click', () => {
