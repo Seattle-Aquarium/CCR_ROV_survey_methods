@@ -237,9 +237,23 @@ Post-flight is *not* here. It is the last thing done on a dive, so it is on
 #### The anchor
 
 Where the vessel is sitting is the site's position for the day, so it is taken
-here rather than guessed from a transect later. **Anchor here** takes the
-phone's own fix; it refuses one more than a minute old rather than recording a
-position from before the vessel moved.
+here rather than guessed from a transect later. **Anchor here** uses the
+phone's current fix; if there is none, or the last one is over a minute old, it
+asks the phone for a fresh one on the spot rather than recording a position
+from before the vessel moved.
+
+Asking on the tap is also the only dependable way to get the permission prompt.
+The app starts watching position on load, which is the moment a browser is
+least willing to prompt, and a phone that dismissed that prompt once is never
+asked again -- leaving a permanent "no fix" with nothing to act on. The tap is
+a gesture, and a gesture earns the prompt.
+
+When there is still no position, the app says *which* kind of no, because the
+remedies are opposites: a blocked permission needs a setting changed, a phone
+below a steel deck needs to go outside, and a cold start just needs a minute.
+The strip at the top of every page carries the short form -- `location
+blocked`, `cannot place itself`, `not on https`, `searching...` -- and the
+anchor box carries the whole sentence.
 
 Two ways in, because both happen. A phone in a wheelhouse, under a flybridge,
 or cold-started with no assistance data because there is no signal at Neah Bay

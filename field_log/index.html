@@ -714,6 +714,7 @@ function blankDay() {
 let S = load();
 let lastFix = null;          // the running GNSS fix
 let pendingFix = [];         // stamps still waiting for a position
+let geoError = null;         // why the last position request failed, if it did
 let pressLockUntil = 0;
 
 function load() {
@@ -1047,16 +1048,52 @@ function startGeo() {
       paintGps();
       if ($('#v-setup').classList.contains('on')) drawAnchorMap();
     },
-    () => { lastFix = null; paintGps(); },
+    (err) => {
+      geoError = err;
+      // A timeout is the phone still looking, not a refusal. Hold on to the
+      // last fix and let positionAt's own two-minute rule retire it.
+      if (err.code !== err.TIMEOUT) lastFix = null;
+      paintGps();
+      if ($('#v-setup').classList.contains('on')) renderAnchor();
+    },
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
   );
+}
+
+/** Why there is no position, in a sentence someone on deck can act on. */
+function geoTrouble() {
+  if (!window.isSecureContext) {
+    return 'This page is not on https, so the phone will not hand over its '
+      + 'position. Open the app over https and it will.';
+  }
+  if (!navigator.geolocation) return 'This browser does not do location at all.';
+  const waiting = 'No lock yet. From cold it can take a minute with a view of the sky.';
+  if (!geoError) return waiting;
+  if (geoError.code === geoError.PERMISSION_DENIED) {
+    return 'Location is switched off for this page. Turn it back on in the '
+      + "browser's settings for this site, then reload.";
+  }
+  if (geoError.code === geoError.POSITION_UNAVAILABLE) {
+    return 'The phone cannot work out where it is. Below a steel deck it often '
+      + "cannot \u2014 step outside, or type the vessel's position in below.";
+  }
+  return waiting;
+}
+
+/** The same thing in the few words the badge has room for. */
+function geoBadgeNote() {
+  if (!window.isSecureContext) return 'not on https';
+  if (!navigator.geolocation) return 'no location here';
+  if (geoError && geoError.code === geoError.PERMISSION_DENIED) return 'location blocked';
+  if (geoError && geoError.code === geoError.POSITION_UNAVAILABLE) return 'cannot place itself';
+  return 'searching\u2026';
 }
 
 function paintGps() {
   const el = $('#gps');
   if (!lastFix) {
     el.className = 'off';
-    el.innerHTML = '<b>no fix</b><span id="gpsage">position left blank</span>';
+    el.innerHTML = `<b>no fix</b><span id="gpsage">${esc(geoBadgeNote())}</span>`;
     return;
   }
   const age = (Date.now() - lastFix.received_ms) / 1000;
@@ -2083,16 +2120,52 @@ function setAnchor(a, source) {
 }
 
 function anchorHere() {
-  if (!lastFix) {
-    toast('No fix yet. Give it a moment with a view of the sky, or type the '
-      + "vessel's position in below.");
-    return;
-  }
-  const age = (Date.now() - lastFix.received_ms) / 1000;
-  if (age > 60) { toast(`The last fix is ${Math.round(age)} s old. Wait for a fresh one.`); return; }
+  const age = lastFix ? (Date.now() - lastFix.received_ms) / 1000 : Infinity;
+  if (age <= 60) { anchorFromFix(); return; }
+  // Nothing fresh to anchor with. Ask for a position right here, on the tap.
+  // The watch started quietly on load, and a browser that was never willing to
+  // prompt for it then is far more willing during a gesture -- so this is also
+  // the only place the permission prompt reliably appears.
+  askForPosition();
+}
+
+function anchorFromFix() {
   setAnchor({ lat: lastFix.lat, lon: lastFix.lon,
     accuracy_m: lastFix.accuracy == null ? null : round(lastFix.accuracy, 1) }, 'phone-gnss');
   buzz(30);
+}
+
+/** Ask the phone for a position now, and anchor on it. */
+function askForPosition() {
+  const btn = $('#btn-anchor');
+  if (btn.disabled) return;                        // already asking
+  if (!window.isSecureContext || !navigator.geolocation) { toast(geoTrouble()); return; }
+
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Asking the phone where it is\u2026';
+  const done = () => { btn.disabled = false; btn.textContent = label; };
+
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      geoError = null;
+      lastFix = {
+        lat: p.coords.latitude, lon: p.coords.longitude,
+        accuracy: p.coords.accuracy, altitude: p.coords.altitude,
+        received_ms: Date.now(),
+      };
+      done(); paintGps(); anchorFromFix();
+    },
+    (err) => {
+      geoError = err;
+      if (err.code !== err.TIMEOUT) lastFix = null;
+      done(); paintGps(); renderAnchor();
+      toast(geoTrouble());
+    },
+    // Longer than the watch allows: someone is standing on deck waiting for
+    // this one, and a cold start on the water is slow.
+    { enableHighAccuracy: true, maximumAge: 10000, timeout: 45000 },
+  );
 }
 
 function anchorFromText() {
@@ -2116,7 +2189,7 @@ function renderAnchor() {
     box.className = 'fixbox none';
     box.textContent = lastFix
       ? 'Nothing recorded. The phone has a fix \u2014 tap above once the anchor is set.'
-      : 'Nothing recorded, and the phone has no fix. Type the position in below.';
+      : `Nothing recorded. ${geoTrouble()}`;
   } else {
     box.className = `fixbox${a.source === 'typed' ? ' typed' : ''}`;
     const near = nearestPast(site().name, a);

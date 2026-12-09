@@ -1245,6 +1245,106 @@ def test_the_fixture_writes_the_keys_the_app_writes():
     assert not missing, f"the fixture is missing keys the app writes: {sorted(missing)}"
 
 
+# ---------------------------------------------------------------------- #
+#  Why there is no position                                              #
+# ---------------------------------------------------------------------- #
+
+def test_a_refusal_is_not_reported_as_a_bad_sky():
+    """"No fix" has to say which kind of no.
+
+    A phone that was never given permission and a phone under a steel deck
+    both produce no position, and the remedy for each is the opposite of the
+    other -- change a setting, or go outside. The watch's error handler took
+    no argument at all, so the one thing that tells them apart was discarded
+    at the only point it ever existed.
+    """
+    for opener in ("function startGeo() {", "function askForPosition() {"):
+        body = block_after(app_code(), opener)
+        assert re.search(r"\(err\)\s*=>\s*\{", body), (
+            f"{opener} takes no argument in its error callback, so nothing "
+            f"can tell a refusal from a cold start"
+        )
+        assert re.search(r"geoError\s*=\s*err\s*;", body), (
+            f"{opener} is handed the reason and drops it on the floor"
+        )
+
+
+def test_every_way_location_can_fail_is_told_apart():
+    """Each branch exists, and each is reached by testing the right thing."""
+    body = block_after(app_code(), "function geoTrouble() {")
+    for pattern, missing in (
+        (r"if \(!window\.isSecureContext\)",
+         "a page served over plain http gets no position and is never told why"),
+        (r"geoError\.code === geoError\.PERMISSION_DENIED",
+         "a blocked permission reads as a cold start, so nobody goes and unblocks it"),
+        (r"geoError\.code === geoError\.POSITION_UNAVAILABLE",
+         "a phone that cannot place itself is told to keep waiting, which will not help"),
+    ):
+        assert re.search(pattern, body), missing
+
+
+def test_the_badge_says_which_kind_of_no():
+    """The strip at the top is what gets looked at mid-transect, so the four
+    outcomes must not collapse into one word there either.
+    """
+    body = block_after(app_code(), "function geoBadgeNote() {")
+    notes = re.findall(r"return '([^']*)'", body)
+    assert len(notes) >= 4, f"the badge only has {len(notes)} things to say"
+    assert len(notes) == len(set(notes)), (
+        f"two different failures paint the same badge: {sorted(notes)}"
+    )
+
+
+def test_the_anchor_button_asks_rather_than_only_listening():
+    """The tap is what earns the permission prompt.
+
+    The watch starts on page load, which is the moment a browser is least
+    willing to prompt -- and a phone that dismissed that prompt once is never
+    asked again. So the button cannot just read whatever the watch happened
+    to catch; it has to make the request itself, during the gesture.
+    """
+    code = app_code()
+    asking = block_after(code, "function askForPosition() {")
+    assert re.search(r"navigator\.geolocation\.getCurrentPosition\(", asking), (
+        "nothing in the app ever requests a position on demand"
+    )
+    pressed = block_after(code, "function anchorHere() {")
+    assert re.search(r"\baskForPosition\(\)", pressed), (
+        "the anchor button still only reads the watch, so a phone that was "
+        "never prompted can never anchor"
+    )
+
+
+def test_a_timeout_does_not_throw_away_a_good_fix():
+    """A fix a few seconds old is still where the boat is.
+
+    A timeout is the phone still looking, not a refusal. Clearing the fix on
+    one retires a position ``positionAt`` would have accepted for another two
+    minutes, so the anchor button starts refusing moments after a good lock.
+    """
+    for opener in ("function startGeo() {", "function askForPosition() {"):
+        body = block_after(app_code(), opener)
+        assert "lastFix = null" in body, f"{opener} never clears the fix at all"
+        assert re.search(r"if \(err\.code !== err\.TIMEOUT\) lastFix = null;", body), (
+            f"{opener} clears the fix on any error, a timeout included"
+        )
+
+
+def test_asking_twice_only_asks_once():
+    """Two taps while the phone is still thinking must not start two requests.
+
+    The second would hand the button's label back while the first is still
+    running, so the deck would be told it had finished when it had not.
+    """
+    asking = block_after(app_code(), "function askForPosition() {")
+    assert re.search(r"if \(btn\.disabled\) return;", asking), (
+        "a second tap starts a second request"
+    )
+    assert re.search(r"btn\.disabled = true;", asking), (
+        "the button is never disabled, so the guard above can never fire"
+    )
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
