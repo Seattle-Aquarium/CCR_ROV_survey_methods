@@ -1100,7 +1100,13 @@ def test_adding_a_site_lands_where_the_site_gets_named():
     body = block_after(src, "$('#btn-addsite').addEventListener('click', () => {")
     assert "showView('setup')" in body, "adding a site no longer lands on Setup"
     assert "showView('transects')" not in body,         "adding a site must not skip straight past naming it"
-    assert "name: ''" in body, "the new site arrives already named somehow"
+    assert "S.sites.push" not in body, (
+        "adding a site brings it into being before anything is known about "
+        "it, so walking away from Setup leaves a nameless site behind"
+    )
+    assert re.search(r"S\.active = S\.sites\.length;", body), (
+        "nothing marks which site Setup is now filling in"
+    )
     assert "S.running" in body,         "a site can be added out from under a running transect"
 
     assert "prompt(" not in app_code(),         "a window.prompt is back; a standalone PWA may simply refuse to show one"
@@ -1366,6 +1372,129 @@ def test_granting_the_permission_brings_the_badge_back():
     ok_path = asking[:asking.index("(err) =>")]
     assert re.search(r"\bstartGeo\(\);", ok_path), (
         "the position arrives, the anchor is set, and the live feed stays dead"
+    )
+
+
+def test_a_day_starts_with_no_site():
+    """An empty site is a row somebody has to explain at the other end.
+
+    The day used to open with one already in the list, so a log written
+    before Setup was touched reached the flight record as a nameless entry
+    with no transects in it, sitting in front of the real sites.
+    """
+    blank = block_after(app_code(), "function blankDay() {")
+    assert re.search(r"sites: \[\],", blank), (
+        "blankDay still starts the day with a site in it"
+    )
+
+
+def test_nothing_quietly_puts_the_empty_site_back():
+    """normalise fills in what an older day is missing, and used to treat an
+    empty site list as something missing. That one line would undo the whole
+    of this on the next launch.
+    """
+    body = block_after(app_code(), "function normalise(d) {")
+    assert not re.search(r"if \(!d\.sites\.length\)", body), (
+        "normalise recreates the site a day deliberately does not have"
+    )
+
+
+def test_a_day_from_an_older_build_loses_its_empty_site():
+    """Phones already hold days that start with one, and those days have to
+    open clean -- carrying the indices that point into the list with them,
+    or the running transect ends up attributed to the wrong site.
+    """
+    code = app_code()
+    assert re.search(r"dropEmptySites\(d\);", block_after(code, "function normalise(d) {")), (
+        "an older day keeps its empty site for ever"
+    )
+    drop = block_after(code, "function dropEmptySites(d) {")
+    assert "d.running" in drop, "the running transect is left pointing at the old index"
+    assert "d.active" in drop, "the active site is left pointing at the old index"
+
+
+def test_reading_a_site_does_not_invent_one():
+    """site() fell back to sites[0], which with an empty list is undefined --
+    and with a non-empty one silently reads the wrong site. It now says
+    plainly that there is none, and the readers cope.
+    """
+    code = app_code()
+    assert re.search(r"const site = \(\) => S\.sites\[S\.active\] \?\? null;", code), (
+        "site() still falls back to another site rather than admitting none"
+    )
+
+
+def test_only_recording_something_brings_a_site_into_being():
+    """The four places that write the first thing down about a site.
+
+    If any of them reads with site() instead, it throws on a day that has no
+    site yet -- which is every day, before Setup.
+    """
+    code = app_code()
+    for opener, what in (
+        ("const setSite = (v) => {", "naming a site"),
+        ("$('#f-code').addEventListener('change', (e) => {", "giving a site its code"),
+        ("function setAnchor(a, source) {", "anchoring"),
+    ):
+        body = block_after(code, opener)
+        assert "siteForEdit()" in body, f"{what} does not create the site it writes to"
+
+    started = block_after(code, "function blankDay() {")   # sanity: helper exists
+    assert "siteForEdit" in code and started is not None
+
+
+def test_starting_a_transect_creates_the_site_it_belongs_to():
+    """Pressing start before Setup is the ordinary way a day begins."""
+    deck = block_after(app_code(), "  const r = runningT();")
+    assert "siteForEdit()" in deck, (
+        "the deck button writes a transect into a site that may not exist"
+    )
+
+
+def test_a_site_holding_nothing_is_never_written_down():
+    """The export and the checks must agree on which sites are real, or the
+    checks report faults in a site the file does not contain.
+    """
+    code = app_code()
+    plan = block_after(code, "function buildPlan() {")
+    assert re.search(r"sites: realSites\(\)\.map", plan), (
+        "the export writes every site, empty ones included"
+    )
+    checks = block_after(code, "function problems() {")
+    assert "realSites()" in checks, (
+        "the checks walk a different list from the one the export writes"
+    )
+    assert re.search(r"if \(!sites\.length\) err\(", checks), (
+        "a day with nothing in it exports without complaint"
+    )
+
+
+def test_nothing_the_boot_reaches_is_declared_too_late():
+    """`let S = load();` runs while the file is still being evaluated.
+
+    So everything load() reaches on the way through has to be hoisted -- a
+    function declaration. A const arrow further down the file is still in
+    its dead zone at that moment: it throws, load()'s catch turns the throw
+    into a blank day, and the phone opens showing nothing at all while the
+    real day sits in storage, waiting for the first save to overwrite it.
+
+    That failure is silent and it costs the whole day, so it is worth a test
+    rather than a habit. Found the hard way, by walking a stored day through
+    a browser and watching two sites become none.
+    """
+    code = app_code()
+    boot = code.index("let S = load();")
+    late = {m.group(1) for m in re.finditer(
+        r"^(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=", code[boot:], re.M)}
+    bad = []
+    for fn in ("load", "normalise", "dropEmptySites", "blankDay", "siteHolds"):
+        body = block_after(code, f"function {fn}(")
+        for name in sorted(late):
+            if re.search(r"\b" + re.escape(name) + r"\b", body):
+                bad.append(f"{fn}() uses {name}, declared after `let S = load();`")
+    assert not bad, (
+        "the app opens on a blank day for anyone who already has one: "
+        + "; ".join(bad)
     )
 
 

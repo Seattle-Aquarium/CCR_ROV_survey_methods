@@ -704,7 +704,10 @@ function blankDay() {
     synced_at: null,
     clock_check: null,
     pre: {}, post: {},
-    sites: [{ name: '', code: '', anchor: null, transects: [] }],
+    // No site until something is recorded about one. An empty site is a
+    // row somebody has to explain at the other end, and it reaches the
+    // flight record as a nameless entry with no transects in it.
+    sites: [],
     notes: [],
     active: 0,
     running: null,
@@ -751,7 +754,6 @@ function normalise(d) {
     if (typeof n.text !== 'string') n.text = '';
     if (!n.id) n.id = `n${Math.random().toString(36).slice(2)}`;
   });
-  if (!d.sites.length) d.sites = blank.sites;
   d.sites.forEach((site_) => {
     if (typeof site_.name !== 'string') site_.name = '';
     if (typeof site_.code !== 'string') site_.code = '';
@@ -768,9 +770,51 @@ function normalise(d) {
       if (typeof t.name !== 'string') t.name = 'T?';
     });
   });
-  if (!(d.active >= 0 && d.active < d.sites.length)) d.active = 0;
+  dropEmptySites(d);
+  // active === sites.length is a real state: a new site being filled in that
+  // has nothing in it yet, so nothing has been brought into being for it.
+  if (!(d.active >= 0 && d.active <= d.sites.length)) d.active = d.sites.length;
   if (d.running && !(d.sites[d.running.si]?.transects[d.running.ti])) d.running = null;
   return d;
+}
+
+/** Does this site hold anything at all?
+ *
+ *  A function declaration, not a const: `let S = load();` runs while this
+ *  file is still being evaluated, and normalise reaches this on the way
+ *  through. A const arrow would still be in its dead zone there, load()
+ *  would catch the ReferenceError, and the phone would open on a blank day
+ *  with the real one still in storage -- until the next save overwrote it. */
+function siteHolds(s) {
+  return !!((s.name || '').trim() || (s.code || '').trim()
+    || s.anchor || (s.transects || []).length);
+}
+
+/** The sites worth writing down. */
+function realSites() { return S.sites.filter(siteHolds); }
+
+/** Throw away sites holding nothing, carrying the indices with them.
+ *
+ *  Older builds opened every day with one empty site already in the list, so
+ *  a day resumed from one of those arrives with a nameless, transect-less
+ *  site in front of the real ones. It holds nothing, so dropping it loses
+ *  nothing -- but the indices that point into the list have to come too. */
+function dropEmptySites(d) {
+  const moved = new Map();
+  const keep = [];
+  d.sites.forEach((s, i) => {
+    if (!siteHolds(s)) return;
+    moved.set(i, keep.length);
+    keep.push(s);
+  });
+  if (keep.length === d.sites.length) return;
+  d.sites = keep;
+  // A site with no transects cannot be the one running, so this always lands.
+  if (d.running) {
+    const si = moved.get(d.running.si);
+    if (si === undefined) d.running = null; else d.running.si = si;
+  }
+  d.active = moved.has(d.active) ? moved.get(d.active) : keep.length;
 }
 
 /** Written on every change, not on a timer: a phone that dies mid-dive must
@@ -795,7 +839,19 @@ function undo() {
   toast('Put back.');
 }
 
-const site = () => S.sites[S.active] || S.sites[0];
+const site = () => S.sites[S.active] ?? null;
+
+/** The site being worked on, brought into being if this is the first thing
+ *  written down about it. Everything that only reads uses site() and copes
+ *  with null; only something actually being recorded calls this. */
+function siteForEdit() {
+  const have = site();
+  if (have) return have;
+  const fresh = { name: '', code: '', anchor: null, transects: [] };
+  S.sites.push(fresh);
+  S.active = S.sites.length - 1;
+  return fresh;
+}
 const allTransects = () => S.sites.flatMap((s, si) => s.transects.map((t, ti) => ({ t, si, ti })));
 const runningT = () => (S.running ? (S.sites[S.running.si]?.transects[S.running.ti] ?? null) : null);
 
@@ -1131,13 +1187,17 @@ function onBig() {
   snapshot();
   const r = runningT();
   if (!r) {
-    if (!site().transects) site().transects = [];
-    site().transects.push({
+    // Pressing start is recording something, so if the day has no site yet
+    // this is the moment one exists -- an unnamed site with a transect in it
+    // is a real site that Setup is still owed.
+    const s = siteForEdit();
+    if (!s.transects) s.transects = [];
+    s.transects.push({
       name: nextName(), start: stamp(now), end: null, pauses: [],
       targets: { depth_m: '', altitude_m: '', speed_ms: '', light_pct: '', mode: '' },
       notes: '',
     });
-    S.running = { si: S.active, ti: site().transects.length - 1 };
+    S.running = { si: S.active, ti: s.transects.length - 1 };
     buzz(40);
     toast(`${runningT().name} started ${runningT().start.tc}`);
   } else {
@@ -1246,7 +1306,7 @@ function paintBig() {
   $('#btn-pause').disabled = !r;
   $('#btn-pause').textContent = r && r.pauses.some((p) => !p.end) ? 'Resume' : 'Pause';
   $('#btn-undo').disabled = !store.get(UNDO_KEY);
-  $('#sitechip').textContent = site().name ? `\u00b7 ${site().name}` : '\u00b7 site not named yet';
+  $('#sitechip').textContent = site()?.name ? `\u00b7 ${site().name}` : '\u00b7 site not named yet';
 }
 
 function renderList() {
@@ -1348,7 +1408,7 @@ function paintChoices() {
   }
   const onRoster = new Set(SITE_ROSTER.map((s) => s.name));
   const extraSites = (seen.site || []).filter((v) => !onRoster.has(v));
-  const here = site().name;
+  const here = site()?.name || '';
   const sOn = here && !onRoster.has(here) && !extraSites.includes(here);
   // The roster lands a moment after the first paint, and on a file:// page
   // it never lands at all. Either way the picker says which of those it is,
@@ -1372,16 +1432,16 @@ function paintChoices() {
 
 /** The code box, and what the next transect will actually be called. */
 function paintCode() {
-  const s = site();
+  const s = site();                       // null until this site is recorded
   const code = siteCode(s);
-  $('#f-code').value = s.code || '';
-  $('#idpreview').textContent = s.name || code ? nextName() : '\u2014';
+  $('#f-code').value = s?.code || '';
+  $('#idpreview').textContent = s && (s.name || code) ? nextName() : '\u2014';
 
-  $('#btn-site-done').textContent = s.name
+  $('#btn-site-done').textContent = s?.name
     ? `Log transects at ${s.name}` : 'Log transects here';
 
-  const done = s.transects.length;
-  if (!s.name) {
+  const done = s ? s.transects.length : 0;
+  if (!s?.name) {
     $('#codehint').textContent = 'Pick a site and the code comes with it, where this phone knows one.';
   } else if (code) {
     $('#codehint').textContent = `${s.name} is ${code}. Numbering restarts at each site, so the `
@@ -1462,6 +1522,14 @@ function renderSites() {
     });
     ol.appendChild(li);
   });
+  if (!S.sites.length) {
+    const li = document.createElement('li');
+    li.style.cssText = 'border:1.5px dashed var(--line);border-radius:12px;'
+      + 'padding:14px 12px;color:var(--body);font-size:13.5px';
+    li.textContent = 'No sites yet. Add one and Setup asks for its name, code and '
+      + 'anchor — or just start a transect, and the site is made for you.';
+    ol.appendChild(li);
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -2110,16 +2178,17 @@ function drawMap(canvas, pts, note) {
 
 function setAnchor(a, source) {
   snapshot();
-  site().anchor = {
+  const s = siteForEdit();
+  s.anchor = {
     lat: round(a.lat, 7), lon: round(a.lon, 7),
     accuracy_m: a.accuracy_m ?? null,
     source,                                  // 'phone-gnss' or 'typed'
     tc: hhmmss(new Date()),
     epoch_ms: Date.now(),
   };
-  rememberAnchor(site().name, site().anchor);
+  rememberAnchor(s.name, s.anchor);
   save(); renderAll();
-  const near = nearestPast(site().name, site().anchor);
+  const near = nearestPast(s.name, s.anchor);
   if (near) toast(`Anchor set \u00b7 ${fmtDist(near.d)} from ${near.date}.`);
   else toast('Anchor set.');
 }
@@ -2189,7 +2258,8 @@ function anchorFromText() {
 }
 
 function renderAnchor() {
-  const a = site().anchor;
+  const s = site();
+  const a = s?.anchor ?? null;
   const box = $('#anchorbox');
   if (!a) {
     box.className = 'fixbox none';
@@ -2198,7 +2268,7 @@ function renderAnchor() {
       : `Nothing recorded. ${geoTrouble()}`;
   } else {
     box.className = `fixbox${a.source === 'typed' ? ' typed' : ''}`;
-    const near = nearestPast(site().name, a);
+    const near = nearestPast(s.name, a);   // a exists, so s does too
     box.innerHTML = `
       <div class="dm">${esc(fmtDM(a.lat, a.lon))}</div>
       <div class="dd mono">${esc(fmtDD(a.lat, a.lon))}</div>
@@ -2211,14 +2281,16 @@ function renderAnchor() {
 }
 
 function drawAnchorMap() {
-  const a = site().anchor;
+  const s = site();
+  const a = s?.anchor ?? null;
+  const here = s?.name || '';
   const pts = [];
-  for (const past of pastAnchors(site().name)) {
+  for (const past of pastAnchors(here)) {
     pts.push({ lat: past.lat, lon: past.lon, kind: 'past', label: past.date });
   }
   if (a) {
     pts.push({ lat: a.lat, lon: a.lon, accuracy_m: a.accuracy_m,
-      kind: 'anchor', label: site().name || 'anchor' });
+      kind: 'anchor', label: here || 'anchor' });
   } else if (lastFix) {
     pts.push({ lat: lastFix.lat, lon: lastFix.lon, accuracy_m: lastFix.accuracy,
       kind: 'transect', label: 'phone now' });
@@ -2227,7 +2299,7 @@ function drawAnchorMap() {
   const bits = [];
   if (pts.length) {
     bits.push(basemapWords($('#anchormap')));
-    bits.push(pastAnchors(site().name).length
+    bits.push(pastAnchors(here).length
       ? 'The hollow rings are where this site was anchored before.'
       : 'Grid squares and the bar are metres.');
   }
@@ -2508,12 +2580,16 @@ function problems() {
   if (!S.project.trim()) err('No project.');
 
   const names = new Map();
-  const coded = S.sites.filter((s) => siteCode(s));
-  if (S.sites.length > 1 && coded.length && coded.length < S.sites.length) {
+  // The same list the export writes, so a site holding nothing is not
+  // reported as a fault in a file it was never going to appear in.
+  const sites = realSites();
+  if (!sites.length) err('No sites logged.');
+  const coded = sites.filter((s) => siteCode(s));
+  if (sites.length > 1 && coded.length && coded.length < sites.length) {
     note('Some sites today have a code and some do not, so the transect ids are '
       + 'a mix of CNL_T1 and T1. Give every site a code, or none of them.');
   }
-  S.sites.forEach((s, si) => {
+  sites.forEach((s, si) => {
     const where = s.name || `site ${si + 1}`;
     if (!s.name.trim()) err(`Site ${si + 1} has no name.`);
     if (!siteCode(s) && s.transects.length) {
@@ -2635,7 +2711,7 @@ function buildPlan() {
   const now = new Date();
   return {
     timezone: S.timezone,
-    sites: S.sites.map((s) => ({
+    sites: realSites().map((s) => ({
       name: s.name, project: S.project, date: S.date,
       // The site code, and below it the number the id carries. survey.py
       // ignores both; KelpQuest reads the code off the front of the
@@ -2978,7 +3054,7 @@ function bindFields() {
   $('#f-project-other').addEventListener('change', (e) => setProject(e.target.value));
 
   const setSite = (v) => {
-    const s = site();
+    const s = siteForEdit();
     const was = siteCode(s);
     s.name = String(v).trim();
     remember('site', s.name);
@@ -2996,7 +3072,7 @@ function bindFields() {
   $('#f-site-other').addEventListener('change', (e) => setSite(e.target.value));
 
   $('#f-code').addEventListener('change', (e) => {
-    const s = site();
+    const s = siteForEdit();
     const was = siteCode(s);
     s.code = cleanCode(e.target.value);
     rememberCode(s.name, s.code);
@@ -3055,7 +3131,7 @@ function bindFields() {
   $('#btn-anchor-set').addEventListener('click', anchorFromText);
   $('#f-anchor').addEventListener('keydown', (e) => { if (e.key === 'Enter') anchorFromText(); });
   $('#btn-anchor-clear').addEventListener('click', () => {
-    if (!site().anchor) return;
+    if (!site()?.anchor) return;
     snapshot(); site().anchor = null; save(); renderAll(); toast('Anchor cleared.');
   });
   // The drawing is sized in CSS pixels, so a rotation or a split screen
@@ -3071,8 +3147,10 @@ function bindFields() {
     // PWA is allowed to refuse to show one at all. Setup has the picker, the
     // code box and the anchor, which is the rest of what a new site needs
     // anyway, so the add lands there and Log transects here leads out.
-    S.sites.push({ name: '', code: '', anchor: null, transects: [] });
-    S.active = S.sites.length - 1;
+    // Not pushed: pointing one past the end is "a new site, nothing in it
+    // yet", and the site itself appears the moment Setup records something.
+    // Walking away from here therefore leaves no empty site behind.
+    S.active = S.sites.length;
     save(); renderAll(); showView('setup');
     $('#f-site').focus();
     toast('New site. Name it here, then log transects.');

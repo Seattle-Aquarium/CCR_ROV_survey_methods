@@ -200,8 +200,8 @@ two scopes on one page:
 
 So the Site and Site code boxes on Setup are not the day's site, they are the
 selected site's, and they change under you when you switch sites. On a one-site
-day — most days — that is invisible, because the first site already exists and
-you never open Sites at all. On a two-site day the sequence is **Sites → Add
+day — most days — that is invisible: naming the site on Setup is what brings
+it into being, and you never open Sites at all. On a two-site day the sequence is **Sites → Add
 another site**, then **Setup** to name and code and anchor it, then back to
 **Transects**.
 
@@ -463,8 +463,10 @@ one is being logged to — **Log here** switches, **Logging here** is the curren
 one. Numbering restarts at each site; the site code is what keeps `CNL_T1`
 apart from the next site's `T1`.
 
-**Add another site** makes a blank site and takes you to Setup with the site
-picker already focused. Name it, give it a code, take its anchor, and **Log
+**Add another site** takes you to Setup with the site picker focused. It does
+not create anything: the day holds no site until something is recorded about
+one, so naming it, coding it, anchoring it or starting a transect in it is what
+makes it exist, and backing out of Setup leaves nothing behind. Name it, give it a code, take its anchor, and **Log
 transects at …** at the foot of that block brings you to the transects. It
 used to ask for the name in a browser prompt and drop you straight at the
 transects, which had two problems: the prompt was the last place in the app
@@ -703,7 +705,15 @@ than in the field. It checks that:
 * the app opens on Transects however the nav is ordered, and a blank day opens
   on Setup;
 * adding a site lands on Setup with the site unnamed, rather than asking in a
-  `window.prompt` that a standalone PWA may refuse to show at all;
+  `window.prompt` that a standalone PWA may refuse to show at all, and creates
+  nothing until something is recorded about it;
+* a day starts with no site at all, nothing puts the empty one back, a day
+  stored by an older build loses its empty site on the way in — carrying the
+  active and running indices with it — and no site holding nothing is written
+  to the flight record or reported as a fault in it;
+* nothing `load()` reaches on the way through is declared after
+  `let S = load();`, because a `const` in its dead zone there throws, the catch
+  turns it into a blank day, and the first save overwrites the real one;
 * the way out is the last thing on Setup, below the pre-flight list rather than
   above it, leads to the transects, and names the site it is about to log to;
 * the post-flight list is on Export under Checks and ahead of the app's own

@@ -12,7 +12,7 @@
 //
 // Bump CACHE whenever a shell file changes: the old cache is then deleted on
 // activate and the new files fetched on the next load that has service.
-const CACHE = 'ccr-field-log-v5';
+const CACHE = 'ccr-field-log-v6';
 
 // Basemap tiles, kept apart from the shell so that bumping one does not throw
 // away the other. A site whose tiles were loaded alongside the dock stays
