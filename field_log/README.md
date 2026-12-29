@@ -292,7 +292,8 @@ One button:
 * **Pause** / **Resume** when the vehicle is on transect but not surveying —
   Cockpit disarms, the video glitches, a minute goes on getting back on line.
   The same idea as the desktop program's pauses, and it writes the same
-  structure.
+  structure. The running time on the page stops at **Pause** and carries on at
+  **Resume**, so it shows time surveyed, not time since the start.
 * **END T1**, which becomes **START T2**.
 * **+ Note** at any moment, whether or not a transect is running.
 
@@ -526,9 +527,9 @@ audit of the file.
 
 That audit lists what is wrong before it lists what to do about it — errors
 (things `survey.py` will refuse, or that would file imagery wrongly) above
-notes (things worth knowing). Then **Share**, which hands `surveys.json` to the
-iOS/Android share sheet, or **Download**, which writes a dated copy, or **Copy
-the JSON** as a last resort.
+notes (things worth knowing). Then **Share**, which hands the dated file to
+the iOS/Android share sheet, or **Download**, which saves the same file on the
+phone, or **Copy the JSON** as a last resort.
 There is also a tab-separated row per transect for the team's flight-log
 spreadsheet. Its note column carries what was typed on the transect's own Edit
 screen followed by every timestamped note that falls inside it, each with its
@@ -597,18 +598,16 @@ change, and nothing the operator collected is thrown away.
 made-up day, kept as the fixture the tests check against `survey.py` — not a
 record of any flight.
 
-**Share** sends it as `surveys.json`, the name the flight folder has to hold.
-Share goes straight to a destination you pick, so there is nothing to rename at
-the other end. **Download** dates it instead —
-`surveys_2026-12-08_CNL-P59.json`: the day, and the site codes it covers.
+**Share** and **Download** both write `surveys_2026-12-08_CNL-P59.json`: the day,
+and the site codes it covers.
 
-That split is deliberate rather than an inconsistency. A download has no
-destination to pick. It lands in Downloads beside every other day's, and three
-files called `surveys.json` become `surveys.json`, `surveys (1).json` and
-`surveys (2).json` — at which point telling Tuesday from Wednesday means opening
-them, and the mistake that invites, the wrong day dropped into a flight folder,
-is one nothing downstream catches, because every time in it is plausible. The
-cost is a rename on the way in, which the Export page says out loud under the
+Not `surveys.json`, though that is the name the flight folder holds. Files off a
+phone land beside every other day's, and several called `surveys.json` arrive as
+`surveys (1).json` or `surveys_9683.json` — at which point telling Tuesday from
+Wednesday means opening them, and the mistake that invites, the wrong day dropped
+into a flight folder, is easy to miss, because every time in it is plausible.
+**Import phone log…** takes any name, so the date costs nothing there; copying
+the file in by hand means renaming it, which the Export page says under the
 buttons. Codes are de-duplicated; four or more sites truncate to three and a
 count.
 
@@ -616,10 +615,10 @@ count.
 
 There is no automatic route — nothing in the app uploads anywhere. Once a day:
 
-* **Share** → OneDrive, AirDrop, Nearby Share, Teams, email. The best of the
-  three, because the file keeps the name the flight folder needs.
+* **Share** → OneDrive, AirDrop, Nearby Share, Teams, email. The
+  quickest when there is signal.
 * **Download** → the phone's Downloads, then off by cable or by whatever syncs
-  that folder. Rename it to `surveys.json` on the way in.
+  that folder.
 * **Copy the JSON** → paste into a text editor on the laptop and save. Works
   with no connectivity at all.
 
@@ -665,7 +664,7 @@ than in the field. It checks that:
 * times and pauses survive the round trip, and the pause arithmetic agrees;
 * the extra keys are carried without breaking `from_json`;
 * a transect with no position still opens;
-* the app downloads under `PLAN_FILENAME`;
+* the page names `PLAN_FILENAME` as what a hand-copied file must be called;
 * its TC-25 matches `rov_flight_ops.tc25.tc25` for every millisecond of a
   second, and truncates rather than rounds — with a source guard against
   someone "simplifying" `Math.floor` to `Math.round`, which would look harmless
@@ -727,9 +726,10 @@ than in the field. It checks that:
 * the post-flight list is on Export under Checks and ahead of the app's own
   findings, Setup keeps the pre-flight one, each view builds the list it shows,
   and neither list fell out of the written file in the move;
-* the *shared* file is built as `surveys.json` — the File's name, not the share
-  sheet's title — while the *download* carries the date and the site codes, the
-  button says which it is about to write, and the page says to rename it;
+* the *shared* file — the File's name, not the share sheet's title — and the
+  *download* both carry the date and the site codes, the buttons say what they
+  are about to write, and the page says to import it, or rename it if copying it
+  in by hand;
 * and nothing is loaded from a CDN.
 
 There is no JavaScript test runner in this repository, so the app's own logic —

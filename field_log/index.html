@@ -472,18 +472,16 @@ dialog::backdrop { background: rgba(12,35,64,.6); }
     <ul class="issues" id="issues"></ul>
     <h2>Write it out</h2>
     <p class="hint">
-      <b>surveys.json</b> goes at the top level of the flight folder, under exactly that
-      name &mdash; it is the file ROV Flight Operations and ROV Imagery Processing read.
+      On the laptop, choose the flight folder in ROV Flight Operations and press
+      <b>Transects &rarr; Import phone log&hellip;</b> It takes this file under any name.
       The spreadsheet row is for the team's flight log instead.
     </p>
     <button class="big" id="btn-share" type="button">Share surveys.json</button>
     <button class="big ghost" id="btn-download" type="button">Download surveys.json</button>
     <p class="hint">
-      <b>Share</b> sends it under that name, straight to wherever you pick &mdash;
-      OneDrive, AirDrop, Teams. <b>Download</b> dates the name instead, because a
-      Downloads folder collects every day's and three files called the same thing become
-      surveys.json, surveys (1).json and surveys (2).json. Rename a dated one back to
-      <b>surveys.json</b> on its way into the flight folder.
+      Both give the file the day and its site codes, so one day's is not mistaken for
+      another's. To copy it into the flight folder by hand instead, rename it to
+      <b>surveys.json</b>: that is the name the desktop programs look for.
     </p>
     <button class="big ghost" id="btn-copy" type="button">Copy the JSON</button>
     <button class="big ghost" id="btn-csv" type="button">Copy a spreadsheet row per transect</button>
@@ -1219,7 +1217,11 @@ function onBig() {
     r.end = stamp(now);
     S.running = null;
     buzz([30, 60, 30]);
-    toast(`${r.name} ended ${r.end.tc} \u00b7 ${fmtMin(durationS(r))}`, 'Targets', () => openSheet(findIdx(r)));
+    // The clock on the page left the pauses out, so this says both.
+    const took = r.pauses.length
+      ? `${fmtMin(activeS(r))} surveying \u00b7 ${fmtMin(pausedS(r))} paused`
+      : fmtMin(durationS(r));
+    toast(`${r.name} ended ${r.end.tc} \u00b7 ${took}`, 'Targets', () => openSheet(findIdx(r)));
   }
   save(); renderAll();
 }
@@ -1292,6 +1294,34 @@ function pauseSpans(t) {
 
 const pausedS = (t) => pauseSpans(t).reduce((n, [s, e]) => n + (e - s), 0);
 const activeS = (t) => durationS(t) - pausedS(t);
+
+/** When a stamp happened, in epoch ms. A retyped time has no press behind it
+ *  (or an old one), so it is read as the last time the clock said that. */
+function stampMs(st, now) {
+  if (st.epoch_ms && hhmmss(new Date(st.epoch_ms)) === st.tc) return st.epoch_ms;
+  const v = parseHhmmss(st.tc);
+  if (v == null) return null;
+  const ago = parseHhmmss(hhmmss(new Date(now))) - v;
+  return now - (ago < 0 ? ago + SECONDS_PER_DAY : ago) * 1000;
+}
+
+/** Seconds surveyed so far by a transect still running: its pauses taken out,
+ *  and an open pause counted up to now, which is what holds the clock still.
+ *  For the display only -- nothing in the file is worked out from this. */
+function runningS(t, now) {
+  const start = stampMs(t.start, now);
+  if (start == null) return 0;
+  const spans = t.pauses
+    .map((p) => [stampMs(p.start, now), p.end ? stampMs(p.end, now) : now])
+    .filter(([a, b]) => a != null && b != null)
+    .sort((x, y) => x[0] - y[0]);
+  let active = 0, from = start;
+  for (const [a, b] of spans) {
+    if (a > from) active += a - from;
+    from = Math.max(from, b);
+  }
+  return (active + Math.max(0, now - from)) / 1000;
+}
 
 function findIdx(t) {
   for (const row of allTransects()) if (row.t === t) return row;
@@ -2848,7 +2878,8 @@ function noteColumn(t) {
 function renderExport() {
   // Post-flight is built and read here rather than in renderSetup, so that
   // each of the two lists is put together by the view that shows it.
-  $('#btn-download').textContent = `Download ${downloadName()}`;
+  $('#btn-share').textContent = `Share ${fileName()}`;
+  $('#btn-download').textContent = `Download ${fileName()}`;
   if (!$('#post').children.length) buildChecks($('#post'), POST, 'post');
   POST.forEach((_, i) => { $(`#post-${i}`).checked = !!S.post[i]; });
 
@@ -2874,25 +2905,18 @@ function renderExport() {
   $('#json').textContent = $('#v-export').classList.contains('on') ? planText() : '';
 }
 
-// Always this name, never the date: it is the name the flight folder has to
-// hold, and a file the operator must rename is a file that stays misnamed. A
-// phone that already has one in Downloads will add its own suffix -- rename it
-// back when it lands in the flight folder.
-const planName = () => 'surveys.json';
-
-/** What a download is called, as against what a share is called.
+/** What the file is called, shared or downloaded.
  *
- *  Share hands the file to a destination somebody picks, so it goes out as
- *  surveys.json -- the name the flight folder has to hold, and one less thing
- *  to get wrong at the other end. A download has nowhere to be picked: it
- *  lands in Downloads beside every other day's, and three files called
- *  surveys.json become surveys.json, surveys (1).json and surveys (2).json,
- *  at which point the only way to tell Tuesday from Wednesday is to open
- *  them. The date goes in the name and the day's site codes after it, so the
- *  right one is recognisable without being opened. It has to be renamed back
- *  on the way into the flight folder, and the hint under the button says so.
+ *  Not surveys.json, though that is the name the flight folder holds. Files
+ *  leaving a phone pile up beside every other day's, and three of them called
+ *  surveys.json arrive as surveys (1).json or surveys_9683.json, at which
+ *  point the only way to tell Tuesday from Wednesday is to open them. The date
+ *  goes in the name and the day's site codes after it, so the right one is
+ *  recognisable without being opened. ROV Flight Operations imports it under
+ *  any name and writes surveys.json itself; only somebody copying it into the
+ *  flight folder by hand has to rename it, and the hint on the page says so.
  */
-function downloadName() {
+function fileName() {
   const codes = [...new Set(S.sites.map(siteCode).filter(Boolean))];
   // Four sites in a day is rare and a filename that long is unreadable.
   const tail = codes.length > 3
@@ -2903,13 +2927,13 @@ function downloadName() {
 
 async function shareFile() {
   const text = planText();
-  const file = new File([text], planName(), { type: 'application/json' });
+  const file = new File([text], fileName(), { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: planName() }); return; }
+    try { await navigator.share({ files: [file], title: fileName() }); return; }
     catch (ex) { if (ex && ex.name === 'AbortError') return; }
   }
-  downloadFile(text, downloadName(), 'application/json');
-  toast(`This phone cannot share files -- downloaded as ${downloadName()}.`);
+  downloadFile(text, fileName(), 'application/json');
+  toast(`This phone cannot share files -- downloaded as ${fileName()}.`);
 }
 
 function downloadFile(text, name, type) {
@@ -3170,7 +3194,7 @@ function bindFields() {
   $('#btn-site-done').addEventListener('click', () => showView('transects'));
 
   $('#btn-share').addEventListener('click', shareFile);
-  $('#btn-download').addEventListener('click', () => downloadFile(planText(), downloadName(), 'application/json'));
+  $('#btn-download').addEventListener('click', () => downloadFile(planText(), fileName(), 'application/json'));
   $('#btn-copy').addEventListener('click', () => copyText(planText(), 'surveys.json'));
   $('#btn-csv').addEventListener('click', () => copyText(csvText(), `${allTransects().length} row(s)`));
   $('#btn-reset').addEventListener('click', () => {
@@ -3213,8 +3237,8 @@ function tick() {
   $('#tc25hms').textContent = t.slice(0, 8);
   $('#tc25ff').textContent = t.slice(8);
   const r = runningT();
-  if (r && r.start?.epoch_ms) {
-    const secs = (Date.now() - r.start.epoch_ms) / 1000;
+  if (r && r.start) {
+    const secs = runningS(r, now.getTime());
     const open = r.pauses.find((p) => !p.end);
     $('#bannertext').textContent = open ? `${r.name} paused since ${open.start.tc}` : `${r.name} running`;
     $('#bannerclock').textContent = fmtDur(secs);
