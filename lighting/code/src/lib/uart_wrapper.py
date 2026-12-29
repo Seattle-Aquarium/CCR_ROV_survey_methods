@@ -40,6 +40,9 @@ class UARTWrapper:
         else:
             self._uart = UART(uart_id, baudrate=baudrate, timeout=timeout)
 
+    def is_open(self):
+        return self._uart is not None
+
     def write(self, data):
         """Write data to UART. Accepts bytes or string."""
         if isinstance(data, str):

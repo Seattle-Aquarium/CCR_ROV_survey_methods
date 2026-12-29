@@ -59,23 +59,11 @@ From the published DSPL light curves, $`\alpha = 0.246`$
 
 ## Development
 
-> [!IMPORTANT] Adding the second telemetry port adds a USB re-enumeration to the
-> Circuitpython startup process.  `mpremote` typically does a soft reset
-> when it performs new commands, the bus reset interferes with this.
->
-> When calling `mpremote` commands, use `mpremote resume` which will attempt the
-> command **without** reseting the device first.  You may need to run a command
-> multiple times to get it to stick.
-
-Also note, the Pico is now connected to **the Raspberry Pi in the ROV.**  The development steps detailed below should be run **on the Pi.**   As of 11/26, the `mpremote` package and a copy of this repo have been installed on the Pi.
-
-As a side note, as Lutris currently runs a 32-bit kernel, it can't be accessed using the standard VSCode remote extension.   I (Aaron) was able to develop remotely on the Pi using the [SSHFS](https://marketplace.visualstudio.com/items?itemName=Kelvin.vscode-sshfs) extension.
-
 Mount the local directory and test interactively:
 
 ```
 cd lighting/code/src
-mpremote resume mount . repl
+mpremote mount . repl
 ```
 
 Then in the REPL:
@@ -93,17 +81,9 @@ c.status()
 
 ## Deploy to Device
 
-Once to install the CDC library to the device:
-
-```
-mpremote mip install usb-device-cdc
-```
-
-then
-
 ```
 cd lighting/code/src
-mpremote resume cp -r . :
+mpremote cp -r . :
 mpremote reset
 ```
 
