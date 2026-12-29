@@ -48,11 +48,14 @@ from ..sim.laptop import NOT_ON_FIELD_LAPTOP
 from . import theme as T
 from .widgets import (
     Card,
+    Label,
     Repaint,
     button,
+    elide,
     entry,
     fit_wrap,
     label,
+    shown,
 )
 
 #: How far back the charts look. A survey transect is a few minutes, so the
@@ -69,6 +72,9 @@ DEFAULT_WINDOW = "10 min"
 #: Tall enough for a name, its unit and rate, its thresholds, a value and a
 #: line that can be read at arm's length on a laptop in daylight.
 ROW_H = 86
+#: The same on a compact screen: the rate and the thresholds share a line,
+#: so seven strips are a screen's height rather than a screen and a half.
+ROW_H_COMPACT = 66
 #: Room at the left for the reading's name and thresholds, and for its value.
 NAME_W = 236
 VALUE_W = 136
@@ -151,6 +157,9 @@ MIN_SPAN_SHARE = 0.06
 #: or counting window in `bands`.
 BAND_MEMORY_S = 70.0
 
+#: Logical pixels of strip per point drawn. See `_plot` for why it is not one.
+PLOT_PX_PER_POINT = 3.0
+
 #: How much coarser the lines are drawn while the window is being resized.
 #: The shape is what these charts are for and the shape survives it; the
 #: accurate line is drawn as soon as the edge is let go.
@@ -213,8 +222,8 @@ def achieved_hz(history, seconds: float = 60.0) -> float | None:
 FAST_TRACE_NOTE = (
     f"While a flight records, the tether is also traced faster than this: "
     f"adapter counters at {1 / nettrace.FAST_PERIOD_S:g} Hz "
-    f"(logs/network_fast_*.csv) and pings at {1 / nettrace.ECHO_PERIOD_S:g} Hz "
-    f"(logs/network_pings_*.csv). Those are for afterwards and are not drawn "
+    f"(logs/network/network_fast_*.csv) and pings at {1 / nettrace.ECHO_PERIOD_S:g} Hz "
+    f"(logs/network/network_pings_*.csv). Those are for afterwards and are not drawn "
     f"here.")
 
 
@@ -260,6 +269,7 @@ class MonitorPage(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self._recorder = None
+        self._row_h = ROW_H_COMPACT if T.compact() else ROW_H
         self._group = next(iter(laptop.GROUPS))
         self._window = DEFAULT_WINDOW
         self._ticking = False
@@ -290,9 +300,15 @@ class MonitorPage(ctk.CTkFrame):
         else:
             rows = (0, 0, 0)
         board_parent, flight_parent, chart_parent = parents
+        #: What the vehicle will record the flight as, and whether it is set
+        #: up to (`recordingsetup`). Read off the window's thread.
+        self._setup = None
+        self._setup_asked = -1e9
+        self._setup_busy = ""
+        self._setup_thread = None
         from .goboard import GoBoard
-        self.board = GoBoard(board_parent)
-        self.board.grid(row=rows[0], column=0, sticky="nsew", pady=(0, 12))
+        self.board = GoBoard(board_parent, on_fix=self._switch_router)
+        self.board.grid(row=rows[0], column=0, sticky="nsew", pady=(0, T.GAP))
         self._build_flight_card(flight_parent, rows[1])
         self._build_chart_card(chart_parent, rows[2])
 
@@ -304,10 +320,15 @@ class MonitorPage(ctk.CTkFrame):
         """Three lines, one per thing done here: choose the folder, start or
         stop the recording, check the path to the vehicle."""
         c = Card(parent, "2.  Flight")
-        c.grid(row=row, column=0, sticky="nsew", pady=(0, 12))
+        c.grid(row=row, column=0, sticky="nsew", pady=(0, T.GAP))
         b = c.body
+        # The card gives its body's first column a weight, for one-column
+        # cards. Here that column is the row names, and with a weight it took
+        # half of any shortfall in width: on a narrow screen "Folder" and
+        # "Recording" were cut to "Folde" and "Reco". Only the rows stretch.
+        b.grid_columnconfigure(0, weight=0)
         b.grid_columnconfigure(1, weight=1)
-        for r, text in enumerate(("Folder", "Recording", "Vehicle", "Note")):
+        for r, text in enumerate(("Folder", "Recording", "Logging", "Vehicle", "Note")):
             label(b, text, muted=True).grid(row=r, column=0, sticky="w",
                                            padx=(0, 12), pady=3)
 
@@ -328,14 +349,33 @@ class MonitorPage(ctk.CTkFrame):
                ).grid(row=0, column=2, padx=(6, 0))
         # One line: what the recorder is doing. Everything longer goes to the
         # log at the foot of the window.
-        self.state_label = ctk.CTkLabel(r, text="Not watching.", font=T.FONT_SMALL,
+        self.state_label = Label(r, text="Not watching.", font=T.FONT_SMALL,
                                         text_color=T.TEXT_MUTED, anchor="w")
         self.state_label.grid(row=0, column=3, sticky="ew", padx=(10, 0))
+
+        # How much is logged: Standard while the vehicle works, Intensive to
+        # chase a fault (logprofile.py has the whole table).
+        lr = ctk.CTkFrame(b, fg_color="transparent")
+        lr.grid(row=2, column=1, sticky="ew", pady=3)
+        lr.grid_columnconfigure(1, weight=1)
+        from .. import logprofile
+        self.profile_pick = ctk.CTkSegmentedButton(
+            lr, values=[pr.label for pr in logprofile.PROFILES.values()],
+            command=self._pick_profile, font=T.FONT_SMALL, fg_color=T.SURFACE_ALT,
+            selected_color=T.SEGMENT_SELECTED,
+            selected_hover_color=T.SEGMENT_SELECTED_HOVER,
+            unselected_color=T.SURFACE_ALT, unselected_hover_color=T.BORDER,
+            text_color=T.TEXT)
+        self.profile_pick.grid(row=0, column=0, sticky="w")
+        self.profile_note = Label(lr, text="", font=T.FONT_SMALL,
+                                  text_color=T.TEXT_MUTED, anchor="w")
+        self.profile_note.grid(row=0, column=1, sticky="ew", padx=(10, 0))
+        self._show_profile()
 
         # The one place the vehicle's address is typed. Everything that talks
         # to the ROV -- the recorder, the logs tab, the preview -- reads it.
         hr = ctk.CTkFrame(b, fg_color="transparent")
-        hr.grid(row=2, column=1, sticky="ew", pady=3)
+        hr.grid(row=3, column=1, sticky="ew", pady=3)
         self.host_entry = entry(hr, "192.168.2.2 (blank = tether)", width=170)
         self.host_entry.grid(row=0, column=0)
         saved = getattr(self.app, "settings", {}).get("vehicle_host", "")
@@ -352,7 +392,7 @@ class MonitorPage(ctk.CTkFrame):
         # What just happened, typed as it happens -- "video froze", "restarted
         # BlueOS" -- so the logs say it rather than someone's memory.
         mr = ctk.CTkFrame(b, fg_color="transparent")
-        mr.grid(row=3, column=1, sticky="ew", pady=3)
+        mr.grid(row=4, column=1, sticky="ew", pady=3)
         mr.grid_columnconfigure(0, weight=1)
         self.mark_entry = entry(mr, "What just happened? (Enter to mark)",
                                 width=260)
@@ -363,6 +403,24 @@ class MonitorPage(ctk.CTkFrame):
 
         self._net_text = ""
         self._capabilities_said: tuple = ()
+
+    def _show_profile(self) -> None:
+        get = getattr(self.app, "logging_profile", None)
+        from .. import logprofile
+        p = get() if callable(get) else logprofile.get(None)
+        self.profile_pick.set(p.label)
+        self.profile_note.configure(text=p.blurb,
+                                    text_color=T.WARN if p.key == logprofile.INTENSIVE
+                                    else T.TEXT_MUTED)
+
+    def _pick_profile(self, label_text: str) -> None:
+        from .. import logprofile
+        key = next((k for k, pr in logprofile.PROFILES.items()
+                    if pr.label == label_text), logprofile.DEFAULT)
+        setter = getattr(self.app, "set_logging_profile", None)
+        if callable(setter):
+            setter(key)
+        self._show_profile()
 
     def _mark(self) -> None:
         """Stamp the moment into the logs, with whatever was typed."""
@@ -447,14 +505,17 @@ class MonitorPage(ctk.CTkFrame):
                 "saves into its logs folder.")
             return
         from datetime import datetime
+
+        from .. import logpaths
         name = f"network_check_{datetime.now():%Y-%m-%d_%H%M%S}.txt"
+        folder = logpaths.network_dir(folder)
         try:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / name).write_text(self._net_text, encoding="utf-8")
         except OSError as ex:
             messagebox.showerror("Could not save", str(ex))
             return
-        self._say(f"Network check saved to logs\\{name}.")
+        self._say(f"Network check saved to logs\\network\\{name}.")
 
     def _logs_folder(self) -> Path | None:
         rec = self.recorder
@@ -490,7 +551,7 @@ class MonitorPage(ctk.CTkFrame):
         self.window_pick.set(self._window)
         self.window_pick.grid(row=0, column=1, sticky="e", padx=(18, 0))
 
-        self.group_note = ctk.CTkLabel(
+        self.group_note = Label(
             c.body, text=laptop.GROUP_NOTES.get(self._group, ""),
             font=T.FONT_SMALL, text_color=T.TEXT_MUTED, anchor="w",
             justify="left", wraplength=880)
@@ -500,7 +561,7 @@ class MonitorPage(ctk.CTkFrame):
 
         self.canvas = tkinter.Canvas(
             c.body, highlightthickness=1, borderwidth=0,
-            height=int(ROW_H * 7 * (T.scale_of(c.body) or 1.0)),
+            height=int(self._row_h * 7 * (T.scale_of(c.body) or 1.0)),
             background=self._apply_appearance_mode(T.FIELD_BG),
             highlightbackground=self._apply_appearance_mode(T.BORDER))
         self.canvas.grid(row=2, column=0, sticky="ew")
@@ -541,6 +602,9 @@ class MonitorPage(ctk.CTkFrame):
             self.app.recorder = rec
         rec.flight_dir = self.app.flight_dir
         rec.dvl_host = getattr(self.app, "dvl_address", "")
+        profile = getattr(self.app, "logging_profile", None)
+        if callable(profile):
+            rec.profile = profile()
         return rec
 
     def _host(self) -> str:
@@ -593,7 +657,7 @@ class MonitorPage(ctk.CTkFrame):
         rec = getattr(self.app, "recorder", None)
         try:
             self._sync_buttons()
-            if self.canvas.winfo_ismapped():
+            if shown(self.canvas):
                 self._update_state()
         except Exception:
             pass
@@ -661,10 +725,10 @@ class MonitorPage(ctk.CTkFrame):
         try:
             # The canvas, not this frame: on the Monitoring tab the cards are
             # built into the tab's own column and this frame is never shown.
-            if self.canvas.winfo_ismapped():
+            if shown(self.canvas):
                 self._update_state()
                 self._redraw()
-            if self.board.winfo_ismapped():
+            if shown(self.board):
                 self._update_board()
         except Exception:
             import logging
@@ -701,6 +765,94 @@ class MonitorPage(ctk.CTkFrame):
                        history_rows=rows, dvl=dvl, ugps=ugps)
         self.board.update_from(B.judge(inp))
         self.board.fit(self.board.winfo_width())
+        self._poll_setup()
+        self.board.update_setup(self._setup, busy=self._setup_busy)
+
+    # ------------------------------------------------------------------
+    #  what the vehicle will record: mcap or tlog, and the router
+    # ------------------------------------------------------------------
+
+    #: How often the recording setup is read: before a flight, and during one
+    #: (when only "is the tlog still growing" is new).
+    SETUP_EVERY_S = 30.0
+    SETUP_EVERY_RECORDING_S = 120.0
+
+    def _poll_setup(self) -> None:
+        app = self.app
+        if getattr(app, "simulating", False):
+            self._setup = _simulated_setup()
+            app.recording_setup = self._setup
+            return
+        t = self._setup_thread
+        if t is not None and t.is_alive():
+            return
+        rec = getattr(app, "recorder", None)
+        recording = bool(rec is not None and rec.status.state == "recording")
+        every = self.SETUP_EVERY_RECORDING_S if recording else self.SETUP_EVERY_S
+        if time.monotonic() - self._setup_asked < every:
+            return
+        self._setup_asked = time.monotonic()
+        host = (app.version_host() if hasattr(app, "version_host")
+                else "192.168.2.2")
+
+        def work() -> None:
+            from .. import recordingsetup as RS
+            try:
+                got = RS.read(host)
+            except Exception:
+                return
+            # A vehicle that did not answer at all leaves the last reading
+            # standing rather than replacing it with nothing: the tether
+            # comes and goes, the vehicle's setup does not change with it.
+            if got.blueos or self._setup is None:
+                self._setup = got if got.blueos else None
+                # The BlueOS logs tab ticks mcap or tlog from this.
+                app.recording_setup = self._setup
+
+        import threading
+        self._setup_thread = threading.Thread(target=work, daemon=True,
+                                              name="recording-setup")
+        self._setup_thread.start()
+
+    def _switch_router(self, router: str) -> None:
+        """Switch BlueOS's MAVLink router to one that writes tlogs."""
+        app = self.app
+        if getattr(app, "simulating", False):
+            messagebox.showinfo(app.title(), "The ROV flight simulator sends "
+                                             "nothing to any vehicle.")
+            return
+        setup = self._setup
+        host = app.version_host() if hasattr(app, "version_host") else "192.168.2.2"
+        now = setup.router if setup is not None else "unknown"
+        if not messagebox.askyesno(
+                app.title(),
+                f"Switch the vehicle at {host} from the {now} router to "
+                f"{router}?\n\nBlueOS {setup.blueos if setup else ''} records "
+                f"telemetry as tlogs only through {router}; with {now} nothing "
+                f"is recorded.\n\nOnly done with the ROV confirmed disarmed. "
+                f"MAVLink drops for a few seconds while the router restarts — "
+                f"Cockpit and QGC reconnect on their own.", icon="warning"):
+            return
+        self._setup_busy = f"Switching the router to {router}…"
+        self.board.update_setup(self._setup, busy=self._setup_busy)
+
+        def work(progress, cancel):
+            from .. import recordingsetup as RS
+            return RS.set_router(host, router)
+
+        def done(res) -> None:
+            self._setup_busy = ""
+            self._setup_asked = -1e9          # read again at once
+            if isinstance(res, Exception) or res is None:
+                messagebox.showerror(app.title(), f"Could not switch: {res}")
+                return
+            ok, text = res
+            self._say(text)
+            (messagebox.showinfo if ok else messagebox.showwarning)(app.title(), text)
+
+        if not app.submit(work, f"Switching the MAVLink router to {router}…",
+                          on_done=done):
+            self._setup_busy = ""
 
     def _update_state(self) -> None:
         rec = getattr(self.app, "recorder", None)
@@ -824,12 +976,7 @@ class MonitorPage(ctk.CTkFrame):
 
     def _fit(self, text: str, font: tuple, s: float, room: float) -> str:
         """`text` cut to `room` pixels in `font`, with an ellipsis if it was."""
-        f = self._font(font, s)
-        if f.measure(text) <= room:
-            return text
-        while text and f.measure(text + "…") > room:
-            text = text[:-1]
-        return text + "…"
+        return elide(self._font(font, s), text, room)
 
     def _colors(self) -> dict:
         m = self._apply_appearance_mode
@@ -852,7 +999,7 @@ class MonitorPage(ctk.CTkFrame):
             return
         rec = getattr(self.app, "recorder", None)
         columns = laptop.GROUPS.get(self._group, ())
-        total = int((ROW_H * max(1, len(columns)) + TIME_H) * s)
+        total = int((self._row_h * max(1, len(columns)) + TIME_H) * s)
         if int(cv.cget("height")) != total:
             cv.configure(height=total)
 
@@ -873,7 +1020,7 @@ class MonitorPage(ctk.CTkFrame):
         c = self._colors()
         x0 = (NAME_W + VALUE_W) * s
         x1 = width - (AXIS_W + 8) * s
-        plot_bottom = ROW_H * len(columns) * s
+        plot_bottom = self._row_h * len(columns) * s
         self._geom = {"s": s, "width": width, "columns": columns,
                       "x0": x0, "x1": x1}
 
@@ -905,8 +1052,8 @@ class MonitorPage(ctk.CTkFrame):
     def _strip(self, cv, rec, i, column, latest, now, span, c, s, width,
                x0, x1, simulated) -> None:
         """One reading: its name and thresholds, its value and level, its line."""
-        top = i * ROW_H * s
-        bottom = top + ROW_H * s
+        top = i * self._row_h * s
+        bottom = top + self._row_h * s
         inset = STRIP_GAP / 2 * s
         cv.create_rectangle(2 * s, top + inset, width - 2 * s, bottom - inset,
                             fill=c["strip"], outline=c["edge"])
@@ -926,27 +1073,35 @@ class MonitorPage(ctk.CTkFrame):
         name_room = (NAME_W - 22) * s
         f_name = T.scale_font(FONT_NAME, s)
         f_note = T.scale_font(FONT_NOTE, s)
-        cv.create_text(14 * s, top + 17 * s, anchor="w", fill=c["text"], font=f_name,
-                       text=self._fit(column, FONT_NAME, s, name_room))
         unit = laptop.UNITS.get(column, "")
-        cv.create_text(14 * s, top + 36 * s, anchor="w", fill=c["muted"],
-                       font=f_note, text=hz_text(refresh_hz(column)))
         limits = bands.threshold_text(column, unit)
-        if limits:
-            cv.create_text(14 * s, top + 53 * s, anchor="w", fill=c["muted"],
-                           font=f_note, text=self._fit(limits, FONT_NOTE, s, name_room))
+        rate = hz_text(refresh_hz(column))
+        if self._row_h < ROW_H:
+            # Compact: the rate and the thresholds on one line under the name.
+            lines = [(column, FONT_NAME, f_name, c["text"]),
+                     (f"{rate}   {limits}" if limits else rate, FONT_NOTE, f_note,
+                      c["muted"])]
+            offsets = (15, 33, 50)
+        else:
+            lines = [(column, FONT_NAME, f_name, c["text"]),
+                     (rate, FONT_NOTE, f_note, c["muted"])]
+            if limits:
+                lines.append((limits, FONT_NOTE, f_note, c["muted"]))
+            offsets = (17, 36, 53, 70)
         if simulated and column in NOT_ON_FIELD_LAPTOP:
-            cv.create_text(14 * s, top + 70 * s, anchor="w", fill=c["sim"],
-                           font=f_note,
-                           text=self._fit("◇ simulated (blank on L342-D)",
-                                          FONT_NOTE, s, name_room))
+            lines.append(("◇ simulated (blank on L342-D)", FONT_NOTE, f_note, c["sim"]))
+        for (text, spec, font, fill), dy in zip(lines, offsets, strict=False):
+            cv.create_text(14 * s, top + dy * s, anchor="w", fill=fill, font=font,
+                           text=self._fit(text, spec, s, name_room))
 
         value = latest.get(column)
-        cv.create_text(x0 - 14 * s, top + ROW_H * s / 2 - 9 * s, anchor="e",
+        mid = top + self._row_h * s / 2
+        lift = 8 if self._row_h < ROW_H else 9
+        cv.create_text(x0 - 14 * s, mid - lift * s, anchor="e",
                        text=_pretty(value, column), fill=c["text"],
                        font=T.scale_font(FONT_VALUE, s))
         if level is not None:
-            cv.create_text(x0 - 14 * s, top + ROW_H * s / 2 + 15 * s, anchor="e",
+            cv.create_text(x0 - 14 * s, mid + (lift + 5) * s, anchor="e",
                            fill=c[level], font=T.scale_font(FONT_LEVEL, s),
                            text=f"{bands.LEVEL_GLYPHS[level]} {bands.LEVEL_WORDS[level]}")
 
@@ -956,11 +1111,11 @@ class MonitorPage(ctk.CTkFrame):
     def _plot(self, cv, times, values, levels, column, top, c, s,
               x0, x1, now, span) -> None:
         """The line, coloured by level, on its own scale with its own axis."""
-        y0, y1 = top + PAD_Y * s, top + (ROW_H - PAD_Y) * s
+        y0, y1 = top + PAD_Y * s, top + (self._row_h - PAD_Y) * s
         if x1 - x0 < 30 * s:
             return
         f_axis = T.scale_font(FONT_AXIS, s)
-        box_top, box_bottom = top + (STRIP_GAP / 2 + 3) * s, top + (ROW_H - STRIP_GAP / 2 - 3) * s
+        box_top, box_bottom = top + (STRIP_GAP / 2 + 3) * s, top + (self._row_h - STRIP_GAP / 2 - 3) * s
         cv.create_rectangle(x0, box_top, x1, box_bottom, fill=c["plot"],
                             outline=c["edge"])
         for ago in getattr(self, "_ticks", ()):
@@ -1026,24 +1181,46 @@ class MonitorPage(ctk.CTkFrame):
                     y = y_of(val)
                     cv.create_line(x0, y, x1, y, fill=c[lv], dash=(5, 4))
 
-        # Decimated to the pixel width -- coarser still while a window edge is
-        # being dragged -- with each bucket coloured by the worst level in it,
-        # so a one-second spike into red is never decimated away.
-        pixels = max(1, int(x1 - x0))
+        # Decimated to one point every few pixels -- coarser still while a
+        # window edge is being dragged -- with each bucket coloured by the
+        # worst level in it, so a one-second spike into red is never
+        # decimated away, and drawn at the bucket's most outstanding sample
+        # (its highest or lowest, whichever stands further from the line so
+        # far), so the spike's height is not lost either.
+        #
+        # Why so few points: Tk on Windows draws a line wider than one pixel
+        # through GDI's geometric pens, and their cost climbs much faster
+        # than the number of points. Measured on the field laptop, seven
+        # strips of 600 points took 55 ms to draw and of 1,800 points 640 ms
+        # -- every second, on a 30-minute window with half an hour of history
+        # in it. Bevelled rather than rounded joins draw the same line at a
+        # third of that; a point every few pixels is still finer than the eye
+        # can follow on a strip a hand's width tall.
+        pixels = max(1, int((x1 - x0) / (PLOT_PX_PER_POINT * s)))
         if self._repaint.busy:
             pixels = max(1, pixels // DRAG_DECIMATION)
         n = len(values)
-        step = max(1, n // pixels)
+        step = max(1, -(-n // pixels))
         gap = max(3.0, 2.5 * SLOWER_THAN_ROW.get(column, laptop.DEFAULT_PERIOD_S))
         lw = max(1, int(round(2 * s)))
         runs: list[tuple[str, list]] = []
         color, coords, last = None, [], None
+        prev_v = values[0] if values else 0.0
         for k in range(0, n, step):
-            bucket = [lv for lv in levels[k:k + step] if lv is not None]
+            end = min(n, k + step)
+            bucket = [lv for lv in levels[k:end] if lv is not None]
             lv = max(bucket) if bucket else None
             pt_color = c[lv] if lv is not None else c["plain"]
-            x, y = x_of(times[k]), y_of(values[k])
-            if last is not None and times[k] - last[2] > gap * step:
+            j = k
+            if end - k > 1:
+                window = values[k:end]
+                hi_i = max(range(end - k), key=window.__getitem__)
+                lo_i = min(range(end - k), key=window.__getitem__)
+                j = k + (hi_i if window[hi_i] - prev_v >= prev_v - window[lo_i]
+                         else lo_i)
+            prev_v = values[j]
+            x, y = x_of(times[j]), y_of(values[j])
+            if last is not None and times[j] - last[2] > gap * step:
                 runs.append((color, coords))           # a blank stretch: no line
                 color, coords = pt_color, [x, y]
             elif color is None:
@@ -1053,18 +1230,18 @@ class MonitorPage(ctk.CTkFrame):
             else:
                 runs.append((color, coords))
                 color, coords = pt_color, [last[0], last[1], x, y]
-            last = (x, y, times[k])
+            last = (x, y, times[j])
         runs.append((color, coords))
         for col, pts in runs:
             if len(pts) >= 4:
-                cv.create_line(*pts, fill=col, width=lw)
+                cv.create_line(*pts, fill=col, width=lw, joinstyle="bevel")
             elif len(pts) == 2:
                 cv.create_oval(pts[0] - lw, pts[1] - lw, pts[0] + lw, pts[1] + lw,
                                fill=col, outline="")
 
     def _placeholder(self, cv, width, s, message: str) -> None:
-        cv.configure(height=int(ROW_H * 3 * s))
-        cv.create_text(width / 2, ROW_H * 1.5 * s, text=message,
+        cv.configure(height=int(self._row_h * 3 * s))
+        cv.create_text(width / 2, self._row_h * 1.5 * s, text=message,
                        fill=self._apply_appearance_mode(T.TEXT_MUTED),
                        font=T.scale_font(T.FONT_BODY, s))
 
@@ -1077,7 +1254,7 @@ class MonitorPage(ctk.CTkFrame):
         if not geom:
             return
         s = geom["s"]
-        i = int(event.y // (ROW_H * s))
+        i = int(event.y // (self._row_h * s))
         over = event.x < geom["x0"] and 0 <= i < len(geom["columns"])
         want = (geom["columns"][i], event.x, event.y) if over else None
         if (want and self._hover and want[0] == self._hover[0]
@@ -1118,6 +1295,21 @@ class MonitorPage(ctk.CTkFrame):
                                    x_b + 10 * s + dx, y_b + 8 * s + dy,
                                    fill=c["tip_bg"], outline=c["tip_edge"], tags="tip")
         cv.tag_raise(text_id, rect)
+
+
+def _simulated_setup():
+    """What the board says about recording while the simulator flies: the
+    simulated vehicle is a BlueOS 1.4.6 Nereo on the right router."""
+    from .. import recordingsetup as RS
+    from ..sim.controller import VERSIONS
+    s = RS.RecordingSetup(host="simulated", blueos=VERSIONS.get("blueos", "1.4.6"),
+                          router="MAVLinkRouter",
+                          routers=["MAVLinkRouter", "MAVLink-Server", "MAVP2P"],
+                          newest="00044-simulated.tlog", newest_age_s=1.0,
+                          read_at=time.time())
+    s.expects = RS.expected_format(s.blueos)
+    RS.judge(s)
+    return s
 
 
 def _time_ticks(span: float) -> list[float]:

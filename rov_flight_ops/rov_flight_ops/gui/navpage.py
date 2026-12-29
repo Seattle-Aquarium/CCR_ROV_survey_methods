@@ -1,35 +1,34 @@
 """
 Navigation: planning and following surveys, and the health of what navigates.
 
-This chapter is about *where*: laying out a survey, following it, and knowing
-whether the position it is drawn against can be believed. Altitude, depth,
-speed, gain and power are one row of plain numbers under the map rather than
-gauges: the map is worth the space more.
+This chapter is about *where*, and about the numbers the pilot flies by:
+altitude, depth, speed, gain and power are plain numbers rather than gauges,
+and they head the right-hand column -- the heads-up display.
 
     +-----------------------------------+----------------------+
-    |                                   |  readiness · profile |
-    |              MAP                  |  sensor health       |
-    |     (plan drawing lives here)     |                      |
-    |                                   |  survey plan:        |
-    +-----------------------------------+  tools, features,    |
-    |  guidance / site / origin strip    |  inspector          |
-    |  altitude depth fwd gain | V A W   |                     |
-    |  UGPS receivers: Rx 0-3 SNR        |                     |
+    |                                   |  ALT  DEPTH FWD GAIN |
+    |                                   |  TC-25    V   A   W  |
+    |              MAP                  +----------------------+
+    |                                   |  UGPS receivers 0-3  |
+    |                                   +----------------------+
+    +-----------------------------------+  navigation readiness|
+    |  site / origin / to site strip    |  profile, health     |
     +-----------------------------------+----------------------+
 
-Two thirds of the width is the map, because the map is the problem -- until
-the operator drags the divider beside it. Two more divide the right-hand
-column (readiness / plan, and the plan's list / inspector); double-clicking
-any of them puts it back, and the settings file remembers where each was
-left. The strip
-beneath it carries what must never need looking for: which line is being
-followed and how far off it the vehicle is, the site, and whether the origin
-is confirmed. Under that, the flight numbers, then one row for the UGPS
-antenna's four receivers --
-each one's signal-to-noise, noise floor and the last minute of it -- read
-straight from the G2 topside, with a line saying whether any receiver
-stands out from the others. Details expand into a drawer over the page;
-the map stays visible behind them.
+Most of the width is the map, until the operator drags the divider beside
+it; double-clicking puts it back, and the settings file remembers where it was
+left. The strip under the map carries what must never need looking for: the
+site, whether the origin is confirmed, and the way back to it. The right-hand
+column is the flight numbers, then one row for the UGPS antenna's four
+receivers -- each one's signal-to-noise, noise floor and the last minute of it,
+read straight from the G2 topside -- and then navigation readiness, which
+takes whatever height is left. Details expand into a drawer over the page; the
+map stays visible behind them.
+
+**The survey plan is on the shelf** (`shelf.py`): drawing lines, boxes and
+grids on the map and following them. Its code and tests are unchanged, and
+``"unshelve": ["survey_plan"]`` in the settings file brings back its card under
+readiness, the guidance cell in the strip, and the drawing tools.
 
 **It works with no vehicle.** The map opens on Pier 59 from a basemap that
 ships with the program, and a plan can be drawn, measured, saved and reopened
@@ -62,7 +61,7 @@ from . import navdraw, navmap
 from . import theme as T
 from .navmap import MapCanvas, Marker, format_position
 from .navplanpanel import PlanPanel
-from .widgets import Card, Repaint, Splitter, button, label
+from .widgets import Card, Label, Repaint, Splitter, button, elide, label, shown
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +72,11 @@ REFRESH_MS = 250
 #: it goes under the map instead.
 NARROW_PX = 1100
 
-#: The map takes about two thirds of the width until the divider beside it is
-#: dragged; the right column is readiness, profile, health and the plan
-#: inspector.
-MAP_SHARE = 0.64
+#: The map takes a little over half the width until the divider beside it is
+#: dragged. The right column is the heads-up display, the UGPS receivers and
+#: readiness: the four flight numbers across it have to fit on the field
+#: laptop (1280 logical pixels wide), which a third of the width did not.
+MAP_SHARE = 0.57
 
 #: Below the threshold the column goes under the map, and the two share the
 #: height evenly until that divider is dragged.
@@ -92,14 +92,15 @@ DEFAULT_CORRIDOR_M = 1.0
 #: keeps enough to be a chart rather than a keyhole -- and never less than
 #: its own tool bar, see `_map_floor` -- and the column enough for the
 #: matrix's sources and marks to read.
-MAP_MIN_PX, SIDE_MIN_PX = 360, 380
+MAP_MIN_PX, SIDE_MIN_PX = 360, 470
 NARROW_MAP_MIN_PX, NARROW_SIDE_MIN_PX = 160, 200
 
 #: The share of the matrix's width the Detail column gets, and the floor
-#: below which eliding it stops being useful. 13 of 32 is the column's grid
+#: below which eliding it stops being useful. 10 of 32 is the column's grid
 #: weight; keeping the two in step is what makes the elide match what is
-#: actually on screen.
-DETAIL_SHARE = 13 / 32
+#: actually on screen. (It was 13, with 7 for the source names, which cut
+#: "Acoustic position" short on the field laptop's narrower column.)
+DETAIL_SHARE = 10 / 32
 DETAIL_MIN_PX = 120
 
 #: How small the divider between the two cards may make each, in logical
@@ -114,8 +115,25 @@ PLAN_MIN_PX = 245
 
 #: Where each divider was left, in the settings file, as the share of the
 #: space on its left or above it.
-SPLIT_KEYS = {"wide": "nav_map_share", "narrow": "nav_map_share_narrow",
+#:
+#: The map's share is kept under a new name since the heads-up display moved
+#: into the right column: a share saved for the old layout would squeeze it.
+SPLIT_KEYS = {"wide": "nav_map_share_hud", "narrow": "nav_map_share_narrow",
               "side": "nav_readiness_share", "plan": "nav_plan_list_share"}
+
+
+class _ShelvedPlanPanel:
+    """Stands in for the plan panel while the survey plan is on the shelf.
+
+    Everything that tells the panel to redraw keeps working; there is just
+    nothing to redraw.
+    """
+
+    def refresh(self) -> None:
+        pass
+
+    def values(self) -> dict:
+        return {}
 
 
 def _set_label(widget, *, text=None, text_color=None, font=None) -> None:
@@ -178,6 +196,14 @@ class NavigationPage(ctk.CTkFrame):
 
         self._narrow = False
         self._centered_once = False
+
+        from .. import shelf
+        shelved = getattr(app, "shelved", None)
+        #: The survey plan is on the shelf unless the settings file asks for
+        #: it back (`shelf.py`).
+        self.plan_shelved = (bool(shelved("survey_plan")) if callable(shelved)
+                             else not shelf.enabled(getattr(app, "settings", None),
+                                                    "survey_plan"))
 
         self._build_map_column()
         self._build_side_column()
@@ -253,12 +279,21 @@ class NavigationPage(ctk.CTkFrame):
         #: the map on a tall window. It grows with its chips.
         self.trust_legend = ctk.CTkFrame(readout, fg_color="transparent",
                                          width=0, height=0)
-        self.trust_legend.grid(row=0, column=1, sticky="e")
+        self.trust_legend.grid(row=0, column=2, sticky="e")
         self._legend_shown: list = []
 
+        # What the position rests on. On a compact screen it shares the
+        # position's line -- cut to fit, with an ellipsis -- rather than
+        # taking a line of the map's height for itself.
         self.trust_label = label(readout, "", muted=True)
         self.trust_label.configure(anchor="w")
-        self.trust_label.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self._trust_inline = T.compact()
+        if self._trust_inline:
+            readout.grid_columnconfigure(0, weight=0)
+            readout.grid_columnconfigure(1, weight=1)
+            self.trust_label.grid(row=0, column=1, sticky="ew", padx=(14, 8))
+        else:
+            self.trust_label.grid(row=1, column=0, columnspan=3, sticky="ew")
         #: Hidden until there is something to say. An empty label still
         #: occupies a row, and "unknown — no position" under "— no position"
         #: is the same sentence twice.
@@ -266,15 +301,6 @@ class NavigationPage(ctk.CTkFrame):
         self._trust_shown = False
 
         self._build_strip(col, row=3)
-
-        from .flightstrip import FlightNumbers
-        self.numbers = FlightNumbers(col)
-        self.numbers.grid(row=4, column=0, sticky="ew", pady=(6, 0))
-
-        from .ugpsstrip import ReceiversStrip
-        self.ugps_strip = ReceiversStrip(col, self.app)
-        self.ugps_strip.grid(row=5, column=0, sticky="ew", pady=(6, 0))
-        self._ugps_ticks = 0
 
     def _build_strip(self, parent, row: int) -> None:
         """The three things that must never need looking for."""
@@ -284,16 +310,45 @@ class NavigationPage(ctk.CTkFrame):
         strip.grid_columnconfigure((0, 1, 2), weight=1, uniform="strip")
         self.strip = strip
 
+        pady = 4 if T.compact() else 7
         self.strip_guide = _StripCell(strip, "GUIDANCE")
-        self.strip_guide.grid(row=0, column=0, sticky="nsew", padx=8, pady=7)
         self.strip_site = _StripCell(strip, "SITE / ORIGIN")
-        self.strip_site.grid(row=0, column=1, sticky="nsew", padx=8, pady=7)
         self.strip_home = _StripCell(strip, "TO SITE")
-        self.strip_home.grid(row=0, column=2, sticky="nsew", padx=8, pady=7)
+        if self.plan_shelved:
+            # Guidance follows a line of the survey plan; with the plan on
+            # the shelf there is nothing to follow, so the cell is not shown.
+            strip.grid_columnconfigure(2, weight=0, uniform="")
+            self.strip_site.grid(row=0, column=0, sticky="nsew", padx=8, pady=pady)
+            self.strip_home.grid(row=0, column=1, sticky="nsew", padx=8, pady=pady)
+        else:
+            self.strip_guide.grid(row=0, column=0, sticky="nsew", padx=8, pady=pady)
+            self.strip_site.grid(row=0, column=1, sticky="nsew", padx=8, pady=pady)
+            self.strip_home.grid(row=0, column=2, sticky="nsew", padx=8, pady=pady)
 
     def _build_side_column(self) -> None:
-        col = ctk.CTkFrame(self, fg_color="transparent")
+        outer = ctk.CTkFrame(self, fg_color="transparent")
+        outer.grid_columnconfigure(0, weight=1)
+        self.side_col = outer
+        gap = 4 if T.compact() else 6
+
+        # The heads-up display first: the numbers the pilot flies by, at the
+        # top right, where the eye lands coming down from Cockpit's monitor.
+        from .flightstrip import FlightNumbers
+        self.numbers = FlightNumbers(outer, stacked=True)
+        self.numbers.grid(row=0, column=0, sticky="ew")
+
+        # Directly under it, the UGPS antenna's four receivers.
+        from .ugpsstrip import ReceiversStrip
+        self.ugps_strip = ReceiversStrip(outer, self.app, compact=True)
+        self.ugps_strip.grid(row=1, column=0, sticky="ew", pady=(gap, gap))
+        self._ugps_ticks = 0
+
+        col = ctk.CTkFrame(outer, fg_color="transparent")
+        col.grid(row=2, column=0, sticky="nsew")
+        outer.grid_rowconfigure(2, weight=1)
         col.grid_columnconfigure(0, weight=1)
+        #: Readiness, and the survey plan under it when that is off the shelf.
+        self.side_region = col
         # Readiness in row 0 and the plan in row 2, with the divider between
         # them in row 1; `_build_splitters` gives the two their weights.
         # `uniform` matters more than the weights there. Without it Tk hands
@@ -303,7 +358,6 @@ class NavigationPage(ctk.CTkFrame):
         # card ended up one row tall, which is the opposite of the point of
         # taking the flight gauges out of this chapter. In a uniform group the
         # two are sized in proportion to their weights whatever they ask for.
-        self.side_col = col
 
         top = Card(col, "Navigation readiness",
                    "Configured, receiving, valid and fused are four different "
@@ -363,6 +417,10 @@ class NavigationPage(ctk.CTkFrame):
                         font=T.FONT_SMALL, width=110,
                         command=self._toggle_unlock).grid(row=0, column=1)
 
+        if self.plan_shelved:
+            self.plan_card = None
+            self.plan_panel = _ShelvedPlanPanel()
+            return
         plan_card = Card(col, "Survey plan",
                          "Measured lines, rotated boxes and the lanes that "
                          "fill them. Meters, never pixels.")
@@ -423,8 +481,13 @@ class NavigationPage(ctk.CTkFrame):
             minimum=(NARROW_MAP_MIN_PX, NARROW_SIDE_MIN_PX),
             on_change=self._map_repaint.ask,
             on_release=self.split_saver("narrow"))
+        if self.plan_shelved:
+            # Readiness has the column below the receivers to itself.
+            self.split_side = None
+            self.side_region.grid_rowconfigure(0, weight=1)
+            return
         self.split_side = Splitter(
-            self.side_col, axis="y", uniform="navside",
+            self.side_region, axis="y", uniform="navside",
             default=READINESS_SHARE,
             fraction=self.split_share("side", READINESS_SHARE),
             minimum=(READINESS_MIN_PX, PLAN_MIN_PX),
@@ -804,7 +867,7 @@ class NavigationPage(ctk.CTkFrame):
     # ------------------------------------------------------------------
 
     def _escape(self, _event=None) -> None:
-        if self.editor is None or not self.winfo_viewable():
+        if self.editor is None or not self.on_screen():
             return
         if self.editor.drawing or self.editor._draft:
             self.editor.cancel_draft()
@@ -812,7 +875,7 @@ class NavigationPage(ctk.CTkFrame):
             self.plan_panel.refresh()
 
     def _enter(self, _event=None) -> None:
-        if self.editor is not None and self.winfo_viewable():
+        if self.editor is not None and self.on_screen():
             if self.editor.finish():
                 self.plan_panel.refresh()
 
@@ -826,7 +889,7 @@ class NavigationPage(ctk.CTkFrame):
                                    or self.waypoints.folder != Path(folder)):
             self.waypoints = waypoints.WaypointStore(Path(folder))
             saved = Path(folder) / P.FILENAME
-            if saved.is_file() and not self.plan.features:
+            if saved.is_file() and not self.plan.features and not self.plan_shelved:
                 try:
                     self.plan = P.Plan.load(saved)
                     self.plan_path = saved
@@ -854,6 +917,11 @@ class NavigationPage(ctk.CTkFrame):
         self._open_session("live")
         self.collector = NavCollector(host, allow_writes=False,
                                       on_event=self._collector_event)
+        profile = getattr(self.app, "logging_profile", None)
+        if callable(profile):
+            # Standard logging re-reads the parameters every ten minutes
+            # rather than every two: each read is a ranged GET on the tether.
+            self.collector.param_period_s = profile().nav_params_s
         self._sync_profile_to_collector()
         try:
             from .. import blueos
@@ -875,7 +943,9 @@ class NavigationPage(ctk.CTkFrame):
         rec = getattr(self.app, "recorder", None)
         if rec is not None and getattr(rec.status, "flight_id", ""):
             flight_id = rec.status.flight_id
-        self.session = SESS.NavSession(Path(folder) / "logs", flight_id,
+        from .. import logpaths
+        self.session = SESS.NavSession(logpaths.navigation_dir(Path(folder) / "logs"),
+                                       flight_id,
                                        mode=mode)
         self.session.manifest.profiles_version = PR.PROFILES_VERSION
         self.session.manifest.thresholds = {
@@ -905,7 +975,43 @@ class NavigationPage(ctk.CTkFrame):
     #  the refresh loop
     # ------------------------------------------------------------------
 
+    def on_screen(self) -> bool:
+        """Is this the tab being looked at?
+
+        Asked of the tab strip when this is the application's own Navigation
+        page -- a dictionary lookup -- and of Tk otherwise.
+        """
+        app = self.app
+        nav = getattr(app, "nav", None)
+        pages = getattr(app, "pages", {}) or {}
+        if nav is not None and pages.get("navigation") is self:
+            try:
+                return nav.key_of(nav.current) == "navigation"
+            except Exception:
+                pass
+        return shown(self)
+
     def _tick(self) -> None:
+        """Four times a second: draw the page if it is on screen.
+
+        Off screen, only the guidance is kept up to date -- it accumulates the
+        line's progress for the navigation log -- and nothing is drawn. The
+        map, the matrix, the plan panel and the strips used to be redrawn
+        whichever tab was open, which on the field laptop was the largest
+        single cost in the whole window: 60-100 ms of every second, on every
+        tab, for a page nobody was looking at. Opening the tab draws it at
+        once (`refresh`).
+        """
+        if not self.on_screen():
+            try:
+                if self.collector is not None and self.following:
+                    self._render_guidance(self.collector.snapshot(),
+                                          time.monotonic())
+            except Exception:
+                diagnostics.log_exception("navigation guidance", *sys.exc_info(),
+                                          level=logging.WARNING)
+            self.after(REFRESH_MS, self._tick)
+            return
         try:
             if self.numbers.winfo_ismapped():
                 self.numbers.update_from(self.collector.snapshot()
@@ -1011,7 +1117,16 @@ class NavigationPage(ctk.CTkFrame):
             else:
                 self.trust_label.grid_remove()
         if line:
-            _set_label(self.trust_label, text=line[:190],
+            text = line[:190]
+            if self._trust_inline:
+                room = self.trust_label.winfo_width() - 8
+                if room > 40:
+                    try:
+                        text = elide(_measurer(self.trust_label), text, room,
+                                     strip=" ,;·-—")
+                    except Exception:
+                        pass
+            _set_label(self.trust_label, text=text,
                        text_color=(T.TEXT_MUTED if state in (TR.ABSOLUTE,
                                                              TR.RELATIVE)
                                    else T.WARN))
@@ -1023,7 +1138,7 @@ class NavigationPage(ctk.CTkFrame):
         for kid in self.trust_legend.winfo_children():
             kid.destroy()
         for i, (_state, text, color, dash) in enumerate(styles):
-            chip = ctk.CTkLabel(self.trust_legend,
+            chip = Label(self.trust_legend,
                                 text=("- - " if dash else "— ") + text,
                                 font=T.FONT_SMALL, text_color=color)
             chip.grid(row=0, column=i, padx=(8, 0))
@@ -1050,7 +1165,9 @@ class NavigationPage(ctk.CTkFrame):
 
     def _render_strip(self, s, now: float) -> None:
         g = self.guidance
-        if self.following and g.valid:
+        if self.plan_shelved:
+            pass
+        elif self.following and g.valid:
             side = "right" if g.cross_track_m >= 0 else "left"
             self.strip_guide.title(
                 f"FOLLOWING {g.plan_name}"
@@ -1125,9 +1242,13 @@ class NavigationPage(ctk.CTkFrame):
         _set_label(self.foot_label, text="  ·  ".join(bits)[:150],
                    text_color=color)
         can = self._can_write()
-        self.apply_button.configure(
-            state="normal" if can else "disabled",
-            text="Review & apply…" if can else "Apply (locked)")
+        # Four times a second, and nearly always the same: a button redraws
+        # its whole shape on every configure.
+        want = ("normal" if can else "disabled",
+                "Review & apply…" if can else "Apply (locked)")
+        if getattr(self, "_apply_shown", None) != want:
+            self._apply_shown = want
+            self.apply_button.configure(state=want[0], text=want[1])
 
     # ------------------------------------------------------------------
     #  controls
@@ -1501,13 +1622,13 @@ class _StripCell(ctk.CTkFrame):
     def __init__(self, master, title: str, **kw):
         super().__init__(master, fg_color="transparent", **kw)
         self.grid_columnconfigure(0, weight=1)
-        self._title = ctk.CTkLabel(self, text=title, font=T.FONT_SMALL,
+        self._title = Label(self, text=title, font=T.FONT_SMALL,
                                    text_color=T.TEXT_MUTED, anchor="w")
         self._title.grid(row=0, column=0, sticky="ew")
-        self._value = ctk.CTkLabel(self, text=NO_VALUE, font=T.FONT_H2,
+        self._value = Label(self, text=NO_VALUE, font=T.FONT_H2,
                                    text_color=T.TEXT, anchor="w")
         self._value.grid(row=1, column=0, sticky="ew")
-        self._note = ctk.CTkLabel(self, text="", font=T.FONT_SMALL,
+        self._note = Label(self, text="", font=T.FONT_SMALL,
                                   text_color=T.TEXT_MUTED, anchor="w")
         self._note.grid(row=2, column=0, sticky="ew")
 
@@ -1544,27 +1665,27 @@ class _SensorMatrix(ctk.CTkScrollableFrame):
 
     def __init__(self, master, **kw):
         super().__init__(master, fg_color="transparent", **kw)
-        self.grid_columnconfigure(0, weight=7, uniform="mx")
+        self.grid_columnconfigure(0, weight=10, uniform="mx")
         for i in range(1, 5):
             self.grid_columnconfigure(i, weight=3, uniform="mx")
-        self.grid_columnconfigure(5, weight=13, uniform="mx")
+        self.grid_columnconfigure(5, weight=10, uniform="mx")
         heads = ("Source", "Conf", "Recv", "Valid", "Fused", "Detail")
         for i, text in enumerate(heads):
-            ctk.CTkLabel(self, text=text, font=T.FONT_SMALL,
+            Label(self, text=text, font=T.FONT_SMALL,
                          text_color=T.TEXT_MUTED,
                          anchor="w").grid(row=0, column=i, sticky="ew",
                                           padx=3, pady=(0, 3))
         self._cells: dict[str, tuple] = {}
         for r, (key, name) in enumerate(self.ROWS, start=1):
-            n = ctk.CTkLabel(self, text=name, font=T.FONT_SMALL, anchor="w")
+            n = Label(self, text=name, font=T.FONT_SMALL, anchor="w")
             n.grid(row=r, column=0, sticky="ew", padx=3, pady=1)
             marks = []
             for col in range(1, 5):
-                lab = ctk.CTkLabel(self, text="–", font=T.FONT_SMALL,
+                lab = Label(self, text="–", font=T.FONT_SMALL,
                                    text_color=T.TEXT_MUTED, anchor="w")
                 lab.grid(row=r, column=col, sticky="ew", padx=3)
                 marks.append(lab)
-            detail = ctk.CTkLabel(self, text="", font=T.FONT_SMALL,
+            detail = Label(self, text="", font=T.FONT_SMALL,
                                   text_color=T.TEXT_MUTED, anchor="w")
             detail.grid(row=r, column=5, sticky="ew", padx=3)
             detail._full = ""
@@ -1627,8 +1748,12 @@ def _measurer(label):
     narrow at 150 % scaling. The inner Tk label carries the scaled font, which
     is the one on the screen.
     """
-    widget = getattr(label, "_label", None) or label
-    spec = widget.cget("font")
+    drawn = getattr(label, "drawn_font", None)
+    if callable(drawn):
+        spec = drawn()                   # widgets.Label: the scaled Tk font
+    else:
+        widget = getattr(label, "_label", None) or label
+        spec = widget.cget("font")
     key = tuple(spec) if isinstance(spec, (list, tuple)) else str(spec)
     hit = _FONT_CACHE.get(key)
     if hit is None:
@@ -1652,7 +1777,7 @@ def _elide(label, text: str, room_px: float) -> None:
         _set_label(label, text=text)     # not laid out yet; _refit will return
         return
     try:
-        measure = _measurer(label).measure
+        font = _measurer(label)
     except Exception:
         # Never let a measuring problem blank a diagnostic row -- but say so,
         # because the first version of this swallowed an AttributeError and
@@ -1661,13 +1786,7 @@ def _elide(label, text: str, room_px: float) -> None:
                     exc_info=True)
         _set_label(label, text=text)
         return
-    if measure(text) <= room:
-        _set_label(label, text=text)
-        return
-    cut = text
-    while cut and measure(cut + "…") > room:
-        cut = cut[:-1]
-    _set_label(label, text=(cut.rstrip(" ,;·-") + "…") if cut else "…")
+    _set_label(label, text=elide(font, text, room, strip=" ,;·-"))
 
 
 def _vessel_feeding(s) -> bool | None:

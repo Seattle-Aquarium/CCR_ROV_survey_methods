@@ -36,7 +36,7 @@ from .. import diagnostics, paramfile
 from .. import paramcheck as PC
 from ..nav import profiles as PR
 from . import theme as T
-from .widgets import Card, button, fit_wrap, label
+from .widgets import Card, Label, button, fit_wrap, label, shown
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,24 @@ FONT_VERDICT = (T.FAMILY_SEMIBOLD, 22)
 FONT_GROUP = (T.FAMILY_SEMIBOLD, 12)
 FONT_NAME = (T.MONO, 11)
 FONT_MARK = ("Segoe UI Symbol", 13)
+FONT_COLHEAD = (T.FAMILY_SEMIBOLD, 11)
+
+#: What the two value columns are called. "ROV" is what the vehicle has now,
+#: read live; "GitHub" is the reference file kept in the repository,
+#: `vehicle_parameters/nereo.params`. Said at the top of every table, because
+#: two columns of numbers side by side do not say which is which.
+HEAD_ROV = "ROV (live)"
+HEAD_REFERENCE = "GitHub reference"
+
+
+def column_heads(what: str = "") -> dict:
+    """The header row for a parameter table: which column is which."""
+    return {"key": ("colhead",), "colhead": True,
+            "cells": [("", FONT_COLHEAD, T.TEXT_MUTED),
+                      ("Parameter", FONT_COLHEAD, T.TEXT_MUTED),
+                      (what, FONT_COLHEAD, T.TEXT_MUTED),
+                      (HEAD_ROV, FONT_COLHEAD, T.HEADING),
+                      (HEAD_REFERENCE, FONT_COLHEAD, T.HEADING)]}
 
 #: (glyph, colour) for each state.
 STATE_MARK = {
@@ -122,16 +140,22 @@ class Table(ctk.CTkFrame):
             for r in rows:
                 made = {"cells": [], "button": None, "note": None}
                 if r.get("header"):
-                    lab = ctk.CTkLabel(self, text="", anchor="w", height=24)
+                    lab = Label(self, text="", anchor="w", height=24)
                     lab.grid(row=grid_row, column=0, columnspan=len(self.widths) + 1,
                              sticky="ew", pady=(8, 1))
                     made["cells"].append(lab)
                 else:
                     for i in range(len(r["cells"])):
-                        lab = ctk.CTkLabel(self, text="", anchor="w", height=20)
+                        lab = Label(self, text="", anchor="w", height=20)
                         lab.grid(row=grid_row, column=i, sticky="ew",
                                  padx=(0, 8))
                         made["cells"].append(lab)
+                    if r.get("colhead"):
+                        grid_row += 1
+                        ctk.CTkFrame(self, height=1, fg_color=T.BORDER).grid(
+                            row=grid_row, column=0,
+                            columnspan=len(self.widths) + 1, sticky="ew",
+                            pady=(1, 2))
                     if r.get("button"):
                         btn = button(self, "Set", None, "ghost", width=48)
                         btn.configure(height=20, font=T.FONT_SMALL)
@@ -139,7 +163,7 @@ class Table(ctk.CTkFrame):
                         made["button"] = btn
                 grid_row += 1
                 if r.get("note"):
-                    lab = ctk.CTkLabel(self, text="", anchor="w", justify="left",
+                    lab = Label(self, text="", anchor="w", justify="left",
                                        height=16, font=T.FONT_SMALL)
                     lab.grid(row=grid_row, column=1, columnspan=len(self.widths),
                              sticky="ew", pady=(0, 3))
@@ -197,16 +221,17 @@ class ParamsPage(ctk.CTkFrame):
 
     def _build_key(self, body) -> None:
         c = Card(body, "1.  Key parameters",
-                 "Vehicle, then reference.   ▲ differs   ◆ set per site   "
-                 "= worked out from the others")
-        c.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+                 f"{HEAD_ROV}: on the vehicle now.   {HEAD_REFERENCE}: "
+                 f"vehicle_parameters/{VEHICLE.lower()}.params.   ▲ differs   "
+                 f"◆ set per site   = worked out from the others")
+        c.grid(row=0, column=0, sticky="ew", pady=(0, T.GAP))
         top = ctk.CTkFrame(c.body, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew")
         top.grid_columnconfigure(1, weight=1)
-        self.verdict = ctk.CTkLabel(top, text="—", font=FONT_VERDICT,
+        self.verdict = Label(top, text="—", font=FONT_VERDICT,
                                     text_color=T.TEXT_MUTED, anchor="w")
         self.verdict.grid(row=0, column=0, sticky="w", padx=(0, 14))
-        self.headline = ctk.CTkLabel(top, text="", font=T.FONT_BODY,
+        self.headline = Label(top, text="", font=T.FONT_BODY,
                                      text_color=T.TEXT, anchor="w")
         self.headline.grid(row=0, column=1, sticky="ew")
         buttons = ctk.CTkFrame(top, fg_color="transparent")
@@ -219,11 +244,11 @@ class ParamsPage(ctk.CTkFrame):
                               lambda: self._set(self._key_settable()), "ghost",
                               width=170)
         self.key_all.grid(row=0, column=2, padx=(8, 0))
-        self.detail = ctk.CTkLabel(top, text="", font=T.FONT_SMALL,
+        self.detail = Label(top, text="", font=T.FONT_SMALL,
                                    text_color=T.TEXT_MUTED, anchor="w",
                                    justify="left")
         self.detail.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 0))
-        self.write_state = ctk.CTkLabel(top, text="", font=T.FONT_SMALL,
+        self.write_state = Label(top, text="", font=T.FONT_SMALL,
                                         text_color=T.TEXT_MUTED, anchor="w")
         self.write_state.grid(row=2, column=0, columnspan=3, sticky="ew",
                               pady=(2, 0))
@@ -242,7 +267,7 @@ class ParamsPage(ctk.CTkFrame):
 
     def _build_profile(self, parent, row: int) -> None:
         c = Card(parent, "3.  Navigation profile")
-        c.grid(row=row, column=0, sticky="nsew", pady=(0, 12))
+        c.grid(row=row, column=0, sticky="nsew", pady=(0, T.GAP))
         head = ctk.CTkFrame(c.body, fg_color="transparent")
         head.grid(row=0, column=0, sticky="ew")
         head.grid_columnconfigure(1, weight=1)
@@ -258,8 +283,8 @@ class ParamsPage(ctk.CTkFrame):
 
     def _build_origin(self, parent, row: int) -> None:
         c = Card(parent, "4.  Origin")
-        c.grid(row=row, column=0, sticky="nsew", pady=(0, 12))
-        self.origin_text = ctk.CTkLabel(c.body, text="", font=T.FONT_SMALL,
+        c.grid(row=row, column=0, sticky="nsew", pady=(0, T.GAP))
+        self.origin_text = Label(c.body, text="", font=T.FONT_SMALL,
                                         text_color=T.TEXT, anchor="w",
                                         justify="left")
         self.origin_text.grid(row=0, column=0, sticky="ew")
@@ -268,8 +293,8 @@ class ParamsPage(ctk.CTkFrame):
     def _build_messages(self, parent, row: int) -> None:
         c = Card(parent, "5.  Message health",
                  "Age is since a new message, by mavlink2rest's counter.")
-        c.grid(row=row, column=0, sticky="nsew", pady=(0, 12))
-        self.messages = ctk.CTkLabel(c.body, text="", font=T.FONT_MONO,
+        c.grid(row=row, column=0, sticky="nsew", pady=(0, T.GAP))
+        self.messages = Label(c.body, text="", font=T.FONT_MONO,
                                      text_color=T.TEXT, anchor="nw",
                                      justify="left")
         self.messages.grid(row=0, column=0, sticky="ew")
@@ -279,7 +304,7 @@ class ParamsPage(ctk.CTkFrame):
         c = Card(body, "2.  Other differences",
                  "Everything else on the vehicle that is not as the file has "
                  "it.")
-        c.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        c.grid(row=1, column=0, sticky="ew", pady=(0, T.GAP))
         head = ctk.CTkFrame(c.body, fg_color="transparent")
         head.grid(row=0, column=0, sticky="ew")
         head.grid_columnconfigure(0, weight=1)
@@ -291,7 +316,7 @@ class ParamsPage(ctk.CTkFrame):
         self.others_all.grid(row=0, column=1, sticky="e")
         self.others_table = Table(c.body, (22, 190, 0, 170, 170))
         self.others_table.grid(row=1, column=0, sticky="ew", pady=(4, 0))
-        self.ignored = ctk.CTkLabel(c.body, text="", font=T.FONT_SMALL,
+        self.ignored = Label(c.body, text="", font=T.FONT_SMALL,
                                     text_color=T.TEXT_MUTED, anchor="w",
                                     justify="left")
         self.ignored.grid(row=2, column=0, sticky="ew", pady=(6, 0))
@@ -311,7 +336,7 @@ class ParamsPage(ctk.CTkFrame):
 
     def _tick(self) -> None:
         try:
-            if self.winfo_ismapped():
+            if shown(self):
                 self._update()
         except Exception:
             diagnostics.log_exception("Parameters tab", *sys.exc_info(),
@@ -404,7 +429,7 @@ class ParamsPage(ctk.CTkFrame):
                 (r.reference_text, FONT_NAME, T.TEXT_MUTED)]
 
     def _paint_key(self, cmp, writable: bool) -> None:
-        halves: list[list] = [[], []]
+        halves: list[list] = [[column_heads()], [column_heads()]]
         for gi, g in enumerate(cmp.groups):
             rows = halves[0 if gi < KEY_SPLIT else 1]
             n = sum(1 for r in g.rows if r.state in (PC.DIFFERS, PC.MISSING))
@@ -436,7 +461,7 @@ class ParamsPage(ctk.CTkFrame):
                 if r.settable and r.name not in self._confirmed]
 
     def _paint_others(self, cmp, writable: bool) -> None:
-        rows = []
+        rows = [column_heads()] if cmp.others else []
         for r in cmp.others:
             cells = self._row_cells(r)
             rows.append({"key": ("o", r.name),
