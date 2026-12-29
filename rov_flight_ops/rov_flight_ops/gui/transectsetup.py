@@ -18,6 +18,7 @@ from __future__ import annotations
 from tkinter import messagebox
 
 import customtkinter as ctk
+from PIL import Image, ImageTk
 
 from .. import previewsource as P
 from ..survey import PLAN_FILENAME
@@ -152,8 +153,13 @@ class TransectSetup(ctk.CTkFrame):
                 text=f"No preview: {res}", text_color=T.WARN)
             return
         img = res.img
-        self._profile_img = ctk.CTkImage(light_image=img, dark_image=img,
-                                         size=img.size)
+        # Our Label is a plain Tk label, which cannot show a CTkImage: it is
+        # given a Tk photo, enlarged here for the display's scaling.
+        scale = ctk.ScalingTracker.get_widget_scaling(self.preview_img)
+        if scale != 1:
+            img = img.resize((round(img.width * scale), round(img.height * scale)),
+                             Image.Resampling.LANCZOS)
+        self._profile_img = ImageTk.PhotoImage(img, master=self.preview_img)
         self.preview_img.configure(image=self._profile_img, text="")
         self.preview_img.grid()
         bits = []
