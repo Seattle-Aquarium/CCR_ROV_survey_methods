@@ -60,6 +60,8 @@ class TransectSetup(ctk.CTkFrame):
                ).grid(row=0, column=1, padx=(8, 0))
         button(srow, "Save", app._save_plan, "primary", width=90
                ).grid(row=0, column=2, padx=(8, 0))
+        button(srow, "Import phone log…", app._import_phone_log, "ghost", width=160
+               ).grid(row=0, column=3, padx=(8, 0))
 
         # ---- 2. preview -----------------------------------------------
         c2 = Card(body, "2.  Preview the transects",

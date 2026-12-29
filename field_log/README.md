@@ -623,7 +623,11 @@ There is no automatic route — nothing in the app uploads anywhere. Once a day:
 * **Copy the JSON** → paste into a text editor on the laptop and save. Works
   with no connectivity at all.
 
-It has to end up at the **top level of the flight folder**, named exactly
+Then, in ROV Flight Operations, choose the flight folder and press
+**Transects → Import phone log…**. It takes the file under any name, keeps it
+whole as `field_log.json`, and writes `surveys.json` from its times.
+
+Without that button, it has to end up at the **top level of the flight folder**, named exactly
 `surveys.json` — that is what `plan_path()` in `survey.py` looks for, and what
 both desktop programs read when you point them at the folder. It will also read
 a legacy `utc_plan.json` or `composite_plan.json` already sitting there, but it
@@ -749,8 +753,8 @@ main gap.
   gets the same benefit today and risks nothing.
 * **A JavaScript test runner**, so the deck logic is covered and not just the
   file contract.
-* **Hand the file to ROV Flight Operations directly** rather than through the
-  share sheet, so the flight folder gets it without a copy step.
+* **Send the file to the laptop over Wi-Fi.** ROV Flight Operations can import
+  it, but it still has to be carried there by cable or share sheet.
 * **Read GPS time**, if the app ever goes native on Android. It would make the
   phone an independent time reference rather than one that has to agree with the
   cameras by construction. On iOS it is not exposed at all.
