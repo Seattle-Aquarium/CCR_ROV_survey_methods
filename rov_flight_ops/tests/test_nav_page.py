@@ -1218,12 +1218,20 @@ def test_the_map_keeps_the_larger_share_of_the_page(app):
     page = _nav_page(app)
     # A little over half since the heads-up display moved into the column.
     assert NP.MAP_SHARE >= 0.55, "the map should keep the larger share"
-    assert page.split_wide.fraction == pytest.approx(NP.MAP_SHARE)
-    map_col, side_col = page.grid_columnconfigure(0), page.grid_columnconfigure(2)
-    assert int(map_col["weight"]) > int(side_col["weight"]) > 0
-    assert map_col["uniform"] == side_col["uniform"] == "nav"
-    assert int(page.grid_columnconfigure(1)["weight"]) == 0, (
-        "the divider's own column must not take a share of the width")
+    was_narrow = page._narrow
+    try:
+        # The contract is the wide layout's, and a CI runner's screen is small
+        # enough that the page has already gone to the narrow one.
+        page._on_resize_to(1600.0)
+        assert page.split_wide.fraction == pytest.approx(NP.MAP_SHARE)
+        map_col, side_col = page.grid_columnconfigure(0), page.grid_columnconfigure(2)
+        assert int(map_col["weight"]) > int(side_col["weight"]) > 0
+        assert map_col["uniform"] == side_col["uniform"] == "nav"
+        assert int(page.grid_columnconfigure(1)["weight"]) == 0, (
+            "the divider's own column must not take a share of the width")
+    finally:
+        if was_narrow:
+            page._on_resize_to(900.0)
 
 
 def test_a_narrow_page_puts_the_side_column_under_the_map(app):
