@@ -1,0 +1,3281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CCR ROV field log</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Transect start and end times on the GoPro Labs TC-25 clock, with the flight's metadata, written out as surveys.json.">
+<meta name="theme-color" content="#004346" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0C2340" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Field log">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon.svg">
+<style>
+/* ------------------------------------------------------------------ *
+ * Seattle Aquarium palette -- SAQ-001 Visual ID Guidelines, p.18.
+ * The same hexes as rov_flight_ops/rov_flight_ops/brand.py, and the same
+ * accessibility rule as its theme.py: light is white/Pumice with Stone body
+ * copy and Salish/Mediterranean for headings and actions; dark is Fathom
+ * ground with white type and Algae/Seafoam accents.
+ * ------------------------------------------------------------------ */
+:root {
+  --salish: #004346;  --fathom: #0C2340;  --mediterranean: #1963B0;
+  --algae: #00C389;   --seafoam: #3CCBDA; --purple: #7A5EA8;
+  --coral: #F58674;   --pumice: #EEEEEE;  --stone: #575757;
+
+  --bg: #FFFFFF;      --panel: var(--pumice);
+  --fg: #1A1A1A;      --body: var(--stone);
+  --line: #D4D4D4;    --head: var(--salish);
+  /* --head is ink on the page; --headbg is a bar that white ink sits on.
+     Two jobs, and in dark mode they part company -- headings go white while
+     bars must stay dark, or the white text vanishes into them. Keeping one
+     variable for both is what made the transect sheet's header, and its only
+     way out, invisible on a dark phone. */
+  --headbg: var(--salish);
+  --action: var(--mediterranean);
+  --go: #00715A;      --stop: #B3362A;    --warn: #8A5A00;
+  --chip: #E6ECF4;
+  --tap: 56px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--fathom); --panel: #0A1E36;
+    --fg: #FFFFFF;       --body: #C7D3E2;
+    --line: #37567F;     --head: #FFFFFF;
+    --headbg: var(--salish);
+    --action: var(--seafoam);
+    --go: var(--algae);  --stop: var(--coral); --warn: #F0C36B;
+    --chip: #14305A;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  display: flex; flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  overscroll-behavior-y: contain;
+}
+.mono { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;
+        font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; }
+
+/* ---- clock bar: always on screen, whichever view is open ---------- */
+#clockbar {
+  background: var(--headbg); color: #fff; padding: 10px 14px 12px;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
+}
+#tc25 { font-size: clamp(30px, 11vw, 46px); font-weight: 700; letter-spacing: .5px; line-height: 1; }
+#tc25 .ff { opacity: .62; font-size: .62em; }
+#clocknote { font-size: 11.5px; opacity: .88; margin-top: 4px; }
+#clocknote.bad { color: #FFD9D2; font-weight: 600; }
+#gps {
+  text-align: right; font-size: 11.5px; line-height: 1.3;
+  padding: 6px 9px; border-radius: 9px; background: rgba(255,255,255,.14);
+}
+#gps b { display: block; font-size: 13px; }
+#gps.ok b   { color: #9BF0CE; }
+#gps.weak b { color: #FFE08A; }
+#gps.off b  { color: #FFC4BA; }
+
+/* ---- running banner ---------------------------------------------- */
+#banner {
+  display: none; align-items: center; justify-content: space-between; gap: 8px;
+  background: var(--go); color: #fff; font-weight: 700;
+  padding: 7px 14px; font-size: 14px;
+}
+body.running #banner { display: flex; }
+body.paused #banner { background: var(--warn); }
+
+/* ---- views ------------------------------------------------------- */
+/* The bottom padding is deliberately taller than a nav button. The last
+   control in a view sits at the end of a scroller whose next pixel is
+   the nav, so a thumb that overshoots the button by a few millimetres
+   used to land on TRANSECTS -- Add another site is 62px tall, 44px of
+   it was visible, and everything below that went to the nav instead.
+   This leaves a button's worth of nothing to absorb the overshoot. */
+main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 14px 64px; }
+.view { display: none; }
+.view.on { display: block; }
+h2 { font-size: 13px; letter-spacing: .09em; text-transform: uppercase;
+     color: var(--body); margin: 22px 0 8px; font-weight: 700; }
+h2:first-child { margin-top: 2px; }
+p.hint { font-size: 12.5px; color: var(--body); margin: 6px 0 0; }
+
+/* ---- the deck button --------------------------------------------- */
+#bigwrap { display: grid; gap: 10px; }
+#big {
+  position: relative; overflow: hidden;
+  width: 100%; min-height: 148px; border: 0; border-radius: 16px;
+  color: #fff; background: var(--go);
+  font-size: 30px; font-weight: 800; letter-spacing: .02em;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+}
+#big .sub { font-size: 14px; font-weight: 600; opacity: .9; letter-spacing: .04em; }
+body.running #big { background: var(--stop); }
+#big[disabled] { opacity: .97; }
+#big .sweep {
+  position: absolute; left: 0; bottom: 0; height: 5px; width: 0;
+  background: rgba(255,255,255,.75); transition: none;
+}
+#big[disabled] .sweep { width: 100%; transition: width 1.2s linear; }
+#row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button.sec {
+  min-height: var(--tap); border-radius: 12px; font-size: 15px; font-weight: 700;
+  background: var(--panel); color: var(--fg); border: 1.5px solid var(--line);
+}
+button.sec:disabled { opacity: .4; }
+button.sec.warnish { border-color: var(--warn); color: var(--warn); }
+button.sec.notebtn { border-color: var(--action); color: var(--action); }
+button.sec.quiet { min-height: 46px; font-size: 13.5px; font-weight: 600;
+                   background: none; border-style: dashed; color: var(--body); }
+
+/* ---- tag chips --------------------------------------------------- */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.chips button {
+  flex: 1 1 auto; min-width: 42%; min-height: 54px; padding: 0 12px;
+  border-radius: 11px; font-size: 15px; font-weight: 700; text-align: left;
+  background: var(--chip); color: var(--action); border: 1.5px solid transparent;
+}
+.chips button .why { display: block; font-size: 10.5px; font-weight: 600;
+                     opacity: .75; letter-spacing: .03em; text-transform: uppercase; }
+
+/* ---- notes on the deck ------------------------------------------- */
+ol#notes { list-style: none; margin: 10px 0 0; padding: 0; }
+ol#notes li {
+  border-left: 3px solid var(--action); border-radius: 0 8px 8px 0;
+  background: var(--panel); margin-bottom: 7px; padding: 8px 10px;
+  display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: baseline;
+}
+ol#notes li.flagged { border-left-color: var(--warn); }
+ol#notes .ntime { font-size: 15px; font-weight: 700; }
+ol#notes .ntag { font-size: 11px; font-weight: 800; letter-spacing: .05em;
+                 text-transform: uppercase; color: var(--body); }
+ol#notes .ntext { grid-column: 1 / 4; font-size: 14.5px; }
+ol#notes .nwhere { grid-column: 1 / 4; font-size: 11.5px; color: var(--body); }
+
+#elapsed { text-align: center; font-size: 15px; color: var(--body); min-height: 22px; }
+#elapsed b { color: var(--fg); font-size: 17px; }
+
+/* ---- transect list ----------------------------------------------- */
+ol#list { list-style: none; margin: 10px 0 0; padding: 0; }
+ol#list li {
+  border: 1.5px solid var(--line); border-radius: 12px; margin-bottom: 8px;
+  padding: 10px 12px; background: var(--panel);
+  display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center;
+}
+ol#list li.live { border-color: var(--go); border-width: 2.5px; }
+.tname { font-size: 19px; font-weight: 800; color: var(--head); }
+@media (prefers-color-scheme: dark) { .tname { color: var(--seafoam); } }
+.ttimes { font-size: 16px; }
+.tmeta { grid-column: 2 / 4; font-size: 12px; color: var(--body); }
+.tgo { background: none; border: 0; color: var(--action); font-size: 13px; font-weight: 700;
+       padding: 8px 2px 8px 10px; }
+.flag { color: var(--stop); font-weight: 700; }
+
+/* ---- forms ------------------------------------------------------- */
+label { display: block; font-size: 12px; font-weight: 700; color: var(--body);
+        letter-spacing: .04em; text-transform: uppercase; margin: 12px 0 4px; }
+input, select, textarea {
+  width: 100%; min-height: var(--tap); padding: 10px 12px; font-size: 17px;
+  color: var(--fg); background: var(--bg);
+  border: 1.5px solid var(--line); border-radius: 10px;
+}
+textarea { min-height: 84px; resize: vertical; font-size: 16px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 10px; }
+.seg { display: flex; gap: 8px; }
+.seg button {
+  flex: 1; min-height: var(--tap); border-radius: 10px; font-size: 16px; font-weight: 700;
+  background: var(--bg); color: var(--fg); border: 1.5px solid var(--line);
+}
+.seg button[aria-pressed="true"] { background: var(--chip); border-color: var(--action); color: var(--action); }
+.checks { display: grid; gap: 2px; }
+.checks label {
+  display: flex; align-items: center; gap: 12px; margin: 0; min-height: 48px;
+  text-transform: none; letter-spacing: 0; font-size: 15px; font-weight: 500; color: var(--fg);
+  border-bottom: 1px solid var(--line);
+}
+.checks input[type=checkbox] { width: 26px; height: 26px; min-height: 0; flex: 0 0 26px; }
+
+/* ---- map --------------------------------------------------------- */
+canvas.map {
+  width: 100%; height: 190px; display: block; margin-top: 10px;
+  border: 1.5px solid var(--line); border-radius: 10px; background: var(--panel);
+}
+canvas.map.tall { height: 260px; }
+.fixbox {
+  margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--panel); border-left: 4px solid var(--action); font-size: 14px;
+}
+.fixbox .dd { font-size: 17px; font-weight: 700; }
+.fixbox .dm { font-size: 15px; }
+.fixbox .meta { font-size: 12px; color: var(--body); margin-top: 3px; }
+.fixbox .near { font-size: 12.5px; margin-top: 5px; font-weight: 600; color: var(--action); }
+.fixbox.typed { border-left-color: var(--warn); }
+.fixbox.none { border-left-color: var(--line); color: var(--body); font-size: 13px; }
+
+/* ---- time editor ------------------------------------------------- */
+.timefield { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.timefield input { font-size: 21px; letter-spacing: .06em; }
+.timefield button { min-height: var(--tap); padding: 0 14px; border-radius: 10px; font-weight: 700;
+  border: 1.5px solid var(--action); background: var(--bg); color: var(--action); font-size: 13px; }
+/* hh:mm:ss at this size does not fit half a phone's width next to a Now
+   button -- it truncates to 12:3 and the time, the one thing in here that
+   matters, becomes unreadable. On a narrow screen the pair stacks instead.
+   Shrinking the digits would be the other way out and it is the wrong one:
+   these are read at arm's length on a wet deck. */
+@media (max-width: 520px) { .grid2.times { grid-template-columns: 1fr; } }
+.pause { border: 1.5px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 8px; }
+#idpreview { font-size: 20px; font-weight: 800; color: var(--action);
+             min-height: var(--tap); display: flex; align-items: center; }
+
+/* ---- export ------------------------------------------------------ */
+.issues { margin: 10px 0 0; padding: 0; list-style: none; }
+.issues li { font-size: 13.5px; padding: 8px 10px; border-radius: 8px; margin-bottom: 6px;
+             background: var(--panel); border-left: 4px solid var(--stop); }
+.issues li.ok { border-left-color: var(--go); }
+button.big {
+  width: 100%; min-height: 62px; border: 0; border-radius: 12px; margin-top: 10px;
+  background: var(--action); color: #fff; font-size: 18px; font-weight: 800;
+}
+@media (prefers-color-scheme: dark) { button.big { color: var(--fathom); } }
+button.big.ghost { background: var(--bg); color: var(--action); border: 2px solid var(--action); }
+pre#json {
+  margin-top: 12px; padding: 10px; background: var(--panel); border-radius: 8px;
+  font-size: 11px; max-height: 260px; overflow: auto; white-space: pre; color: var(--body);
+}
+
+/* ---- tab bar ----------------------------------------------------- */
+nav {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  border-top: 1.5px solid var(--line); background: var(--bg);
+  padding-bottom: env(safe-area-inset-bottom);
+  /* A dead strip along the top. The scroller's last pixel is the nav's
+     first, so without this a thumb that lands just below the fold -- while
+     aiming at a control the fold cut in half -- changes view instead. The
+     nav keeps its overall height; the buttons give up the 10px. */
+  padding-top: 10px;
+}
+nav button {
+  border: 0; background: none; color: var(--body); min-height: 48px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+}
+nav button .dot { width: 22px; height: 3px; border-radius: 2px; background: transparent; }
+nav button[aria-current="page"] { color: var(--action); }
+nav button[aria-current="page"] .dot { background: var(--action); }
+nav button .badge { font-size: 10px; }
+
+/* ---- toast / sheet ----------------------------------------------- */
+#toast {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 40;
+  background: var(--fathom); color: #fff; padding: 11px 16px; border-radius: 10px;
+  font-size: 14px; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.3);
+  max-width: 88vw; text-align: center; opacity: 0; pointer-events: none;
+  transition: opacity .18s;
+}
+#toast.on { opacity: 1; }
+#toast button { background: none; border: 0; color: var(--seafoam); font-weight: 800;
+                font-size: 14px; margin-left: 12px; text-decoration: underline; }
+dialog {
+  width: min(560px, 94vw); border: 0; border-radius: 14px; padding: 0;
+  background: var(--bg); color: var(--fg); max-height: 88vh;
+}
+dialog::backdrop { background: rgba(12,35,64,.6); }
+.dhead { position: sticky; top: 0; background: var(--headbg); color: #fff;
+         padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; }
+.dhead b { font-size: 18px; }
+.dhead button { background: none; border: 0; color: #fff; font-size: 15px; font-weight: 700; }
+.dbody { padding: 4px 14px 16px; overflow-y: auto; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+
+<header id="clockbar">
+  <div>
+    <div id="tc25" class="mono" aria-live="off"><span id="tc25hms">--:--:--</span><span class="ff" id="tc25ff">:--</span></div>
+    <div id="clocknote">phone clock</div>
+  </div>
+  <div id="gps" class="off" aria-live="off"><b>no fix</b><span id="gpsage"></span></div>
+</header>
+
+<div id="banner">
+  <span id="bannertext">on transect</span>
+  <span id="bannerclock" class="mono">0:00</span>
+</div>
+
+<main>
+
+  <!-- =========================== SITES ============================ -->
+  <section class="view" id="v-sites" aria-label="Sites">
+    <h2>Sites logged today</h2>
+    <p class="hint">
+      A day can take in more than one site, and this is where you say which one
+      you are logging to. Adding a site starts its own block of transects,
+      numbered from T1 again &mdash; the site code is what keeps them apart, so
+      CNL_T1 and EBM_T1 are different transects and nothing downstream has to
+      guess. A site with no code yet keeps counting on from the last one
+      instead, because two bare T1s in a day are rejected.
+    </p>
+    <canvas id="sitesmap" class="map tall"></canvas>
+    <p class="hint" id="sitesmapnote"></p>
+    <button class="sec quiet basemap-toggle" type="button" aria-pressed="false">Load a basemap</button>
+    <ol id="sitelist" style="list-style:none;padding:0;margin:10px 0 0"></ol>
+    <button class="big ghost" id="btn-addsite" type="button">Add another site</button>
+  </section>
+
+  <!-- =========================== SETUP ============================ -->
+  <section class="view" id="v-setup" aria-label="Setup">
+    <h2>Day and site</h2>
+    <label for="f-date">Date</label>
+    <input type="date" id="f-date">
+    <label for="f-project">Project</label>
+    <select id="f-project"></select>
+    <input id="f-project-other" autocapitalize="words" autocomplete="off"
+           placeholder="Project name" style="display:none;margin-top:8px">
+
+    <label for="f-site">Site</label>
+    <select id="f-site"></select>
+    <input id="f-site-other" autocapitalize="words" autocomplete="off"
+           placeholder="Site name" style="display:none;margin-top:8px">
+
+    <div class="grid2">
+      <div>
+        <label for="f-code">Site code</label>
+        <input id="f-code" class="mono" autocapitalize="characters" autocomplete="off"
+               maxlength="12" placeholder="CNL">
+      </div>
+      <div>
+        <label>Transects here</label>
+        <div id="idpreview" class="mono"></div>
+      </div>
+    </div>
+    <p class="hint" id="codehint"></p>
+
+    <h2>Anchor</h2>
+    <p class="hint">
+      Where the vessel is sitting, taken once the anchor is set and before the ROV
+      goes in. It is the site's position for the day.
+    </p>
+    <button class="big" id="btn-anchor" type="button">Anchor here &mdash; take the phone's position</button>
+    <div id="anchorbox" class="fixbox none">Nothing recorded.</div>
+    <canvas id="anchormap" class="map"></canvas>
+    <p class="hint" id="anchormapnote"></p>
+    <button class="sec quiet basemap-toggle" type="button" aria-pressed="false">Load a basemap</button>
+    <label for="f-anchor">Or type it in</label>
+    <div class="timefield">
+      <input id="f-anchor" autocapitalize="characters" autocomplete="off"
+             placeholder="47 37.526 N 122 22.573 W">
+      <button type="button" id="btn-anchor-set">Set</button>
+    </div>
+    <p class="hint">
+      Degrees and decimal minutes, as the chartplotter reads them, or decimal
+      degrees, or degrees-minutes-seconds. Read it off the vessel's GPS when the
+      phone cannot see the sky.
+    </p>
+    <button class="sec quiet" id="btn-anchor-clear" type="button" style="margin-top:8px">Clear the anchor</button>
+
+    <h2>Vessel and crew</h2>
+    <label>Vehicle</label>
+    <div class="seg" id="f-vehicle" role="group" aria-label="Vehicle">
+      <button type="button" data-v="Nereo">Nereo</button>
+      <button type="button" data-v="Lutris">Lutris</button>
+    </div>
+
+    <div class="grid2">
+      <div>
+        <label for="f-vessel">Vessel</label>
+        <input id="f-vessel" autocapitalize="words">
+      </div>
+      <div>
+        <label for="f-lead">Data entry lead</label>
+        <input id="f-lead" autocapitalize="words">
+      </div>
+    </div>
+    <label for="f-personnel">Personnel</label>
+    <input id="f-personnel" autocapitalize="words">
+
+    <h2>Software</h2>
+    <div class="grid3">
+      <div><label for="f-ardusub">ArduSub</label><input id="f-ardusub" inputmode="decimal"></div>
+      <div><label for="f-blueos">BlueOS</label><input id="f-blueos" inputmode="decimal"></div>
+      <div><label for="f-cockpit">Cockpit</label><input id="f-cockpit" inputmode="decimal"></div>
+    </div>
+
+    <h2>Clock</h2>
+    <p class="hint">
+      The transect times below are this phone's clock, shown as TC-25 exactly as the
+      GoPro Labs precision-time page shows it. They line up with the cameras only if the
+      cameras were synced from <em>this</em> phone. Sync them here, then tap
+      <b>Cameras synced</b>.
+    </p>
+    <button class="big ghost" id="btn-labs" type="button">Open GoPro Labs precision time</button>
+    <button class="big" id="btn-synced" type="button">Cameras synced &mdash; now</button>
+    <p class="hint" id="syncnote">Not recorded yet.</p>
+    <label for="f-tz">Timezone</label>
+    <input id="f-tz" readonly>
+    <button class="sec" id="btn-clockcheck" type="button" style="margin-top:10px">Check this clock against a time server</button>
+
+    <h2>Pre-flight</h2>
+    <div class="checks" id="pre"></div>
+
+    <!-- The end of Setup and the way out of it. Everything above has to be so
+         before a transect can start: the site named and coded, the anchor
+         down, the vehicle and crew recorded, the cameras synced, the
+         pre-flight list walked. Add another site lands at the top of this
+         page; this is where it lets you leave. Post-flight is not here --
+         it is the last thing done on a dive, so it is on Export with the
+         rest of the end of the day. -->
+    <button class="big ghost" id="btn-site-done" type="button">Log transects here</button>
+  </section>
+
+  <!-- ========================== TRANSECTS ========================= -->
+  <section class="view on" id="v-transects" aria-label="Transects">
+    <div id="bigwrap">
+      <button id="big" type="button">
+        <span id="biglabel">START T1</span>
+        <span class="sub" id="bigsub">tap at the transect's first frame</span>
+        <span class="sweep"></span>
+      </button>
+      <div id="elapsed"></div>
+      <div id="row2">
+        <button class="sec warnish" id="btn-pause" type="button" disabled>Pause</button>
+        <button class="sec notebtn" id="btn-note" type="button">+ Note</button>
+      </div>
+      <button class="sec quiet" id="btn-undo" type="button" disabled>Undo last</button>
+    </div>
+
+    <h2>Today <span id="sitechip" style="text-transform:none;letter-spacing:0;font-weight:500"></span></h2>
+    <ol id="list"></ol>
+    <p class="hint" id="deckhint"></p>
+
+    <h2 id="noteshead">Notes</h2>
+    <ol id="notes"></ol>
+    <p class="hint" id="noteshint"></p>
+  </section>
+
+  <!-- =========================== EXPORT =========================== -->
+  <section class="view" id="v-export" aria-label="Export">
+    <h2>Checks</h2>
+    <!-- The post-flight list, which used to sit at the foot of Setup. It is
+         the last thing done on a dive and this is the last page of the day,
+         so it belongs next to the file it is the last step before -- and
+         under the same heading as the app's own audit of that file, which
+         follows it. -->
+    <div class="checks" id="post"></div>
+    <ul class="issues" id="issues"></ul>
+    <h2>Write it out</h2>
+    <p class="hint">
+      On the laptop, choose the flight folder in ROV Flight Operations and press
+      <b>Transects &rarr; Import phone log&hellip;</b> It takes this file under any name.
+      The spreadsheet row is for the team's flight log instead.
+    </p>
+    <button class="big" id="btn-share" type="button">Share surveys.json</button>
+    <button class="big ghost" id="btn-download" type="button">Download surveys.json</button>
+    <p class="hint">
+      Both give the file the day and its site codes, so one day's is not mistaken for
+      another's. To copy it into the flight folder by hand instead, rename it to
+      <b>surveys.json</b>: that is the name the desktop programs look for.
+    </p>
+    <button class="big ghost" id="btn-copy" type="button">Copy the JSON</button>
+    <button class="big ghost" id="btn-csv" type="button">Copy a spreadsheet row per transect</button>
+    <h2>What will be written</h2>
+    <pre id="json" class="mono"></pre>
+    <h2>Day</h2>
+    <button class="big ghost" id="btn-reset" type="button" style="border-color:var(--stop);color:var(--stop)">
+      Clear the day and start fresh
+    </button>
+    <p class="hint">Nothing here leaves the phone until you share or download it.</p>
+  </section>
+
+</main>
+
+<nav aria-label="Views">
+  <button type="button" data-view="sites"><span class="dot"></span>Sites</button>
+  <button type="button" data-view="setup"><span class="dot"></span>Setup</button>
+  <button type="button" data-view="transects" aria-current="page"><span class="dot"></span>Transects</button>
+  <button type="button" data-view="export"><span class="dot"></span>Export</button>
+</nav>
+
+<div id="toast" role="status"></div>
+
+<!-- transect editor. Every field writes straight through to the transect as
+     it is typed, which is what keeps the list behind the sheet honest. The
+     price is that leaving has to be able to undo it, so openSheet keeps the
+     transect as it was found and Close without saving puts it back. -->
+<dialog id="sheet">
+  <div class="dhead">
+    <b id="sheettitle">T1</b>
+    <button type="button" id="s-cancel-top">Cancel</button>
+  </div>
+  <div class="dbody" id="sheetbody"></div>
+</dialog>
+
+<!-- note editor. The time is already stamped by the time this opens, so
+     typing into it can take as long as it takes. -->
+<dialog id="notesheet">
+  <div class="dhead">
+    <b id="notetitle">Note</b>
+    <button type="button" id="note-cancel">Cancel</button>
+  </div>
+  <div class="dbody">
+    <div class="timefield">
+      <div style="flex:1">
+        <label for="n-time">Time (TC-25)</label>
+        <input id="n-time" class="mono" inputmode="numeric" autocomplete="off" placeholder="hh:mm:ss">
+      </div>
+      <button type="button" data-now="n-time">Now</button>
+    </div>
+    <p class="hint" id="n-where"></p>
+    <label>What happened</label>
+    <div class="chips" id="n-chips"></div>
+    <label for="n-text">In your own words</label>
+    <textarea id="n-text" placeholder="Optional."></textarea>
+    <button class="big" id="n-save" type="button">Save note</button>
+    <button class="big ghost" id="n-delete" type="button"
+            style="border-color:var(--stop);color:var(--stop);display:none">Delete this note</button>
+  </div>
+</dialog>
+
+<script>
+'use strict';
+/* =====================================================================
+ * CCR ROV field log
+ *
+ * The day-of record for an ROV survey, kept on a phone on deck instead of
+ * on paper, and written out as the surveys.json the rest of the pipeline
+ * already reads.
+ *
+ * Why a phone at all. The transect times are the hinge of everything
+ * downstream: imagery is filed by them, video is trimmed to them, telemetry
+ * is cut to them. Until now they were read off the GoPro Labs TC-25 clock on
+ * the laptop, written on a slate by hand, and typed into ROV Flight
+ * Operations after the flight -- a handwriting step and a typing step, both
+ * of which can go wrong invisibly. Pressing a button at the moment the
+ * transect starts removes both.
+ *
+ * The clock. There is exactly one thing to get right here, and it is not the
+ * software. The GoPro Labs precision-time page does not fetch the time from
+ * the internet: it reads the clock of the device showing the page and sets
+ * the camera to that. So the camera's timecode is only as good as the clock
+ * of whatever synced it, and a time logged on a second device is only
+ * comparable if that device agrees with the first. Two phones in two pockets
+ * can easily be several seconds apart, and nothing downstream could tell.
+ *
+ * The app therefore does not try to be clever about time. It computes TC-25
+ * from this device's clock by exactly the formula in
+ * rov_flight_ops/rov_flight_ops/tc25.py, and asks that the cameras be synced
+ * from this same device -- there is a button for the Labs page on the Flight
+ * view. One clock in the chain, by construction. "Cameras synced" records
+ * when that happened so drift since is visible, and the clock check gives a
+ * rough read on the clock itself when there is service. TC-25 is never
+ * corrected by that check, for the same reason the desktop program does not
+ * correct it: the cameras were set from the uncorrected clock.
+ * ===================================================================== */
+
+const APP_VERSION = '0.1.0';
+const STORE_KEY = 'ccr-field-log/day';
+const UNDO_KEY = 'ccr-field-log/undo';
+const SEEN_KEY = 'ccr-field-log/seen';
+const PRESS_LOCK_MS = 1200;      // see onBig()
+const LATE_FIX_WINDOW_MS = 30000;
+const LABS_URL = 'https://gopro.github.io/labs/control/precisiontime/';
+
+const PRE = [
+  'Clean GoPros', 'Sync GoPros', 'TC25 open', 'Create flight folder',
+  'Open software', 'Point to flight folder', 'Clean the Pi', 'Feed GPS to DVL',
+  'Power DVL', 'Arm ROV', 'Confirm monitoring', 'Cameras recording',
+];
+const POST = [
+  'Turn off cameras', 'Disarm ROV', 'Stop monitoring', 'Close Cockpit',
+  'Disable DVL', 'Logs to flights folder', 'Flight folder to SSD',
+];
+
+/** The things that actually recur, so the common note is two taps and no
+ *  keyboard. Typing on a wet phone in a swell is the reason notes do not get
+ *  written down, so the tag alone has to be a complete note.
+ *
+ *  `pause: true` marks the ones that mean *this minute was not survey
+ *  imagery* -- the same three survey.py names in its Pause docstring
+ *  (Cockpit disarmed, the video glitched, a minute spent getting the ROV back
+ *  where it was). Tagging one of those during a transect offers to open a
+ *  pause from that moment, because a note saying the feed died and a transect
+ *  that still claims the minute as surveyed is a contradiction nobody
+ *  downstream can resolve. */
+const NOTE_TAGS = [
+  { id: 'observation', label: 'Observation',     why: 'worth coming back to' },
+  { id: 'video',       label: 'Camera cut out',  why: 'not survey imagery', pause: true },
+  { id: 'disarm',      label: 'ROV disarmed',    why: 'not survey imagery', pause: true },
+  { id: 'off-line',    label: 'Off transect',    why: 'not survey imagery', pause: true },
+  { id: 'dvl',         label: 'DVL lost bottom', why: 'altitude unreliable' },
+  { id: 'tether',      label: 'Tether',          why: 'snag or tension' },
+  { id: 'visibility',  label: 'Visibility',      why: 'conditions changed' },
+  { id: 'other',       label: 'Other',           why: 'write it below' },
+];
+const tagById = (id) => NOTE_TAGS.find((t) => t.id === id) || null;
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+/* ------------------------------------------------------------------ *
+ *  Storage
+ *
+ *  Every read and write goes through here, because localStorage does not
+ *  merely return null when it is unavailable -- it throws. Safari in private
+ *  browsing, a webview with site data switched off and an opaque origin all
+ *  raise SecurityError on the first touch, and an unguarded `getItem` inside
+ *  a render takes the whole screen down. That is a bad failure anywhere and
+ *  an unacceptable one on a boat, so the day falls back to memory and the
+ *  operator is told once, loudly, that it will not survive a reload.
+ * ------------------------------------------------------------------ */
+const memStore = Object.create(null);
+let storageWorks = true;
+const store = {
+  get(k) {
+    try { return localStorage.getItem(k); }
+    catch { storageWorks = false; return k in memStore ? memStore[k] : null; }
+  },
+  set(k, v) {
+    try { localStorage.setItem(k, v); return true; }
+    catch { storageWorks = false; memStore[k] = v; return false; }
+  },
+  del(k) {
+    try { localStorage.removeItem(k); } catch { storageWorks = false; }
+    delete memStore[k];
+  },
+};
+
+/* ------------------------------------------------------------------ *
+ *  TC-25
+ * ------------------------------------------------------------------ */
+
+/** Frame number within the second, at 25 frames a second.
+ *  trunc(ms x 25 / 1000) -- the same truncation as tc25.py's
+ *  `int(t.microsecond / 1000 * 25 / 1000)`, and as the Labs page itself.
+ *  Truncated, not rounded: the display shows the frame that has begun. */
+const frameOf = (ms) => Math.floor(ms * 25 / 1000);
+
+/** 'HH:MM:SS:FF', local time, as the Labs page shows it. */
+function tc25(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}:${p(frameOf(d.getMilliseconds()))}`;
+}
+
+/** 'hh:mm:ss' -- what goes in surveys.json. The seconds field is the one on
+ *  the display at the moment of the press, so it truncates with it. */
+function hhmmss(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+const SECONDS_PER_DAY = 86400;
+
+/** 'hh:mm:ss' (or 'hh:mm:ss:ff') to seconds since local midnight, or null. */
+function parseHhmmss(text) {
+  const m = /^\s*(\d{1,2})\s*[:.]\s*(\d{1,2})\s*[:.]\s*(\d{1,2})(?:[:.](\d{1,3}))?\s*$/.exec(String(text ?? ''));
+  if (!m) return null;
+  const h = +m[1], mi = +m[2], s = +m[3];
+  if (h > 23 || mi > 59 || s > 59) return null;
+  return h * 3600 + mi * 60 + s;
+}
+
+const fmtDur = (s) => {
+  s = Math.max(0, Math.round(s));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+};
+const fmtMin = (s) => `${(s / 60).toFixed(1)} min`;
+
+/* ------------------------------------------------------------------ *
+ *  State
+ * ------------------------------------------------------------------ */
+
+const todayISO = () => {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
+function blankDay() {
+  return {
+    version: 1,
+    date: todayISO(),
+    timezone: (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'America/Los_Angeles',
+    project: '', vessel: '', lead: '', personnel: '', vehicle: '',
+    device_label: '',
+    versions: { ardusub: '', blueos: '', cockpit: '' },
+    synced_at: null,
+    clock_check: null,
+    pre: {}, post: {},
+    // No site until something is recorded about one. An empty site is a
+    // row somebody has to explain at the other end, and it reaches the
+    // flight record as a nameless entry with no transects in it.
+    sites: [],
+    notes: [],
+    active: 0,
+    running: null,
+  };
+}
+
+let S = load();
+let lastFix = null;          // the running GNSS fix
+let pendingFix = [];         // stamps still waiting for a position
+let geoError = null;         // why the last position request failed, if it did
+let geoWatch = null;         // the running watch, so a refusal can be undone
+let pressLockUntil = 0;
+
+function load() {
+  try {
+    const raw = store.get(STORE_KEY);
+    if (!raw) return blankDay();
+    const d = JSON.parse(raw);
+    if (!d || d.version !== 1 || !Array.isArray(d.sites)) return blankDay();
+    return normalise(Object.assign(blankDay(), d));
+  } catch { return blankDay(); }
+}
+
+/** Fill in anything a day stored by an older build is missing.
+ *
+ *  The alternative is a render that throws halfway through on a field phone
+ *  that has a dive's worth of times in it, which is the worst moment this
+ *  code could possibly fail. Every field the renderers touch is given a
+ *  value here, so a day written by any build opens. */
+function normalise(d) {
+  const blank = blankDay();
+  d.versions = Object.assign({}, blank.versions, d.versions || {});
+  d.pre = d.pre || {};
+  d.post = d.post || {};
+  for (const key of ['project', 'vessel', 'lead', 'personnel', 'vehicle', 'device_label']) {
+    if (typeof d[key] !== 'string') d[key] = '';
+  }
+  if (!Array.isArray(d.notes)) d.notes = [];
+  // A note whose stamp is missing cannot be placed on the clock, and a list
+  // row that throws takes the deck down. Drop it rather than render it.
+  d.notes = d.notes.filter((n) => n && n.at && typeof n.at.tc === 'string');
+  d.notes.forEach((n) => {
+    if (typeof n.tag !== 'string') n.tag = '';
+    if (typeof n.text !== 'string') n.text = '';
+    if (!n.id) n.id = `n${Math.random().toString(36).slice(2)}`;
+  });
+  d.sites.forEach((site_) => {
+    if (typeof site_.name !== 'string') site_.name = '';
+    if (typeof site_.code !== 'string') site_.code = '';
+    // A half-written anchor would throw inside the map renderer, which is the
+    // one place on this page that cannot fail quietly.
+    const a = site_.anchor;
+    if (!a || !Number.isFinite(a.lat) || !Number.isFinite(a.lon)) site_.anchor = null;
+    if (!Array.isArray(site_.transects)) site_.transects = [];
+    site_.transects.forEach((t) => {
+      t.targets = Object.assign(
+        { depth_m: '', altitude_m: '', speed_ms: '', light_pct: '', mode: '' }, t.targets || {});
+      if (!Array.isArray(t.pauses)) t.pauses = [];
+      if (typeof t.notes !== 'string') t.notes = '';
+      if (typeof t.name !== 'string') t.name = 'T?';
+    });
+  });
+  dropEmptySites(d);
+  // active === sites.length is a real state: a new site being filled in that
+  // has nothing in it yet, so nothing has been brought into being for it.
+  if (!(d.active >= 0 && d.active <= d.sites.length)) d.active = d.sites.length;
+  if (d.running && !(d.sites[d.running.si]?.transects[d.running.ti])) d.running = null;
+  return d;
+}
+
+/** Does this site hold anything at all?
+ *
+ *  A function declaration, not a const: `let S = load();` runs while this
+ *  file is still being evaluated, and normalise reaches this on the way
+ *  through. A const arrow would still be in its dead zone there, load()
+ *  would catch the ReferenceError, and the phone would open on a blank day
+ *  with the real one still in storage -- until the next save overwrote it. */
+function siteHolds(s) {
+  return !!((s.name || '').trim() || (s.code || '').trim()
+    || s.anchor || (s.transects || []).length);
+}
+
+/** The sites worth writing down. */
+function realSites() { return S.sites.filter(siteHolds); }
+
+/** Throw away sites holding nothing, carrying the indices with them.
+ *
+ *  Older builds opened every day with one empty site already in the list, so
+ *  a day resumed from one of those arrives with a nameless, transect-less
+ *  site in front of the real ones. It holds nothing, so dropping it loses
+ *  nothing -- but the indices that point into the list have to come too. */
+function dropEmptySites(d) {
+  const moved = new Map();
+  const keep = [];
+  d.sites.forEach((s, i) => {
+    if (!siteHolds(s)) return;
+    moved.set(i, keep.length);
+    keep.push(s);
+  });
+  if (keep.length === d.sites.length) return;
+  d.sites = keep;
+  // A site with no transects cannot be the one running, so this always lands.
+  if (d.running) {
+    const si = moved.get(d.running.si);
+    if (si === undefined) d.running = null; else d.running.si = si;
+  }
+  d.active = moved.has(d.active) ? moved.get(d.active) : keep.length;
+}
+
+/** Written on every change, not on a timer: a phone that dies mid-dive must
+ *  lose nothing, and the day's whole record is a few kilobytes. */
+function save() {
+  store.set(STORE_KEY, JSON.stringify(S));
+}
+
+function snapshot() {
+  store.set(UNDO_KEY, JSON.stringify(S));
+  $('#btn-undo').disabled = false;
+}
+
+function undo() {
+  const raw = store.get(UNDO_KEY);
+  if (!raw) return;
+  try { S = Object.assign(blankDay(), JSON.parse(raw)); } catch { return; }
+  S = normalise(S);
+  store.del(UNDO_KEY);
+  save(); renderAll();
+  $('#btn-undo').disabled = true;
+  toast('Put back.');
+}
+
+const site = () => S.sites[S.active] ?? null;
+
+/** The site being worked on, brought into being if this is the first thing
+ *  written down about it. Everything that only reads uses site() and copes
+ *  with null; only something actually being recorded calls this. */
+function siteForEdit() {
+  const have = site();
+  if (have) return have;
+  const fresh = { name: '', code: '', anchor: null, transects: [] };
+  S.sites.push(fresh);
+  S.active = S.sites.length - 1;
+  return fresh;
+}
+const allTransects = () => S.sites.flatMap((s, si) => s.transects.map((t, ti) => ({ t, si, ti })));
+const runningT = () => (S.running ? (S.sites[S.running.si]?.transects[S.running.ti] ?? null) : null);
+
+/** The next transect id.
+ *
+ *  With a site code the numbers restart at each site -- CNL_T1, CNL_T2,
+ *  then MAG_T1 at the next one -- which is how the programme writes them
+ *  and how KelpQuest reads them back.
+ *
+ *  Without one they cannot restart. Imagery is filed by transect name
+ *  alone, and survey.py rejects a day where two sites both hold a T1
+ *  (it does so because that day really happened). So a site with no code
+ *  keeps numbering across the whole day, which is uglier and correct. */
+function nextName() {
+  const s = site();
+  const code = siteCode(s);
+  if (code) {
+    let n = 0;
+    for (const t of s.transects) {
+      const num = transectNumber(t.name);
+      if (num && String(t.name || '').toUpperCase().startsWith(`${code}_T`)) n = Math.max(n, num);
+    }
+    return transectId(code, n + 1);
+  }
+  let n = 0;
+  for (const { t } of allTransects()) {
+    const m = /^T(\d+)$/.exec(t.name || '');
+    if (m) n = Math.max(n, +m[1]);
+  }
+  return `T${n + 1}`;
+}
+
+/** Re-id a site's transects after its code changes.
+ *
+ *  Only the ones still carrying an id this app generated are touched; a
+ *  name somebody typed by hand is theirs and is left alone. Called when the
+ *  code is set after transects have already run, which happens whenever
+ *  somebody starts logging before filling in the Setup page. */
+function recodeSite(s, oldCode) {
+  const code = siteCode(s);
+  let moved = 0;
+  s.transects.forEach((t, i) => {
+    const generated = t.name === transectId(oldCode, transectNumber(t.name))
+      || /^T\d+$/.test(t.name || '');
+    if (!generated) return;
+    const next = transectId(code, i + 1);
+    if (next !== t.name) { t.name = next; moved += 1; }
+  });
+  return moved;
+}
+
+
+/* =====================================================================
+ *  The roster
+ *
+ *  Which projects and sites this programme actually works, taken from
+ *  survey_log/ROV_survey_flights.csv -- 325 flights, so these are the
+ *  names that have really been used rather than a wish list. Nothing here
+ *  forbids anything: every one of these fields still takes free text. The
+ *  point is to stop one place being written four ways. The log already
+ *  carries "Centennial Park", "Centennial Park - Sirens of Spring
+ *  monument" and "Centennial Park - Pocket Beach" as separate sites, and
+ *  the transect column holds 1, T1, deep 1, shallow 1, NA and error.
+ *
+ *  `code` is the site code that becomes the transect id -- CNL_T1 and so
+ *  on. Only a code with evidence behind it is filled in here: Centennial
+ *  Park is CNL because KelpQuest's own ids read CNL_S24_T3. The rest are
+ *  deliberately blank. A guessed code is worse than no code, because it
+ *  travels into the telemetry, into the image classification, and nothing
+ *  downstream is ever going to question it. Type one once on the phone and
+ *  it is remembered for that site.
+ *
+ *  The sites themselves live in sites.csv, next to this file, because the
+ *  roster is the one part of the app that somebody who is not editing the
+ *  app needs to change -- a season adds sites, a site finally earns a code
+ *  -- and a spreadsheet is where that work actually happens. There is no
+ *  second copy in here to drift out of step with it.
+ * ===================================================================== */
+const PROJECTS = ['Port of Seattle', 'HSIL', 'Olympic Coast', 'Other'];
+
+const SITES_FILE = './sites.csv';
+let SITE_ROSTER = [];
+let rosterState = 'loading';            // loading | ok | missing
+
+/** Read sites.csv into the roster.
+ *
+ *  A real CSV reader rather than a split on commas, because the whole point
+ *  of the file is that it opens in Excel, and Excel quotes: give it a site
+ *  called Anacortes, Burrows Island and it writes that field back as
+ *  "Anacortes, Burrows Island", which a naive split turns into two
+ *  half-sites and a dropped code.
+ */
+function parseSiteCsv(text) {
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  const endField = () => { row.push(field); field = ''; };
+  const endRow = () => { endField(); rows.push(row); row = []; };
+  const s = String(text).replace(/\r\n?/g, '\n');
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (quoted) {
+      if (c !== '"') { field += c; continue; }
+      if (s[i + 1] === '"') { field += '"'; i += 1; continue; }   // "" is one quote
+      quoted = false;
+    } else if (c === '"' && field === '') { quoted = true; }
+    else if (c === ',') { endField(); }
+    else if (c === '\n') { endRow(); }
+    else { field += c; }
+  }
+  if (field !== '' || row.length) endRow();
+
+  const out = [];
+  for (const r of rows) {
+    const region = (r[0] || '').trim();
+    const name = (r[1] || '').trim();
+    // Comments, the header row, and the trailing blank lines a spreadsheet
+    // leaves behind are all of them not sites.
+    if (!name || region.startsWith('#') || /^region$/i.test(region)) continue;
+    out.push({ region: region || 'Other', name, code: cleanCode(r[2]) });
+  }
+  return out;
+}
+
+/** Fetch the roster, then repaint the pickers with it.
+ *
+ *  Offline this comes out of the service worker's cache from alongside
+ *  index.html, so on a boat the list is exactly as available as the app
+ *  itself. Opened straight off a disk as a file:// page there is no fetch to
+ *  be made at all: the roster stays empty, the site picker says as much, and
+ *  typing a site by hand works the way it always has. Nothing here is
+ *  allowed to hold up the first paint -- a roster that has not arrived is a
+ *  shorter menu, not a broken app.
+ */
+async function loadRoster() {
+  try {
+    const res = await fetch(SITES_FILE, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`${SITES_FILE} ${res.status}`);
+    const found = parseSiteCsv(await res.text());
+    if (!found.length) throw new Error(`no sites in ${SITES_FILE}`);
+    SITE_ROSTER = found;
+    rosterState = 'ok';
+  } catch {
+    rosterState = 'missing';
+  }
+  paintChoices();
+}
+
+/** Site codes typed on this phone, by site name. */
+const CODES_KEY = 'ccr-field-log/site-codes';
+
+function knownCodes() {
+  try { return JSON.parse(store.get(CODES_KEY) || '{}'); } catch { return {}; }
+}
+
+function rememberCode(name, code) {
+  const key = String(name || '').trim().toLowerCase();
+  const c = cleanCode(code);
+  if (!key || !c) return;
+  const all = knownCodes();
+  all[key] = c;
+  store.set(CODES_KEY, JSON.stringify(all));
+}
+
+/** The code the roster or this phone already holds for a site, if any. */
+function codeFor(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return '';
+  const mine = knownCodes()[key];
+  if (mine) return mine;
+  const row = SITE_ROSTER.find((s) => s.name.toLowerCase() === key);
+  return row ? row.code : '';
+}
+
+/** Codes go into file names and ids, so keep them to what survives both. */
+function cleanCode(v) {
+  return String(v || '').toUpperCase().replace(/[^A-Z0-9_]/g, '').replace(/^_+|_+$/g, '');
+}
+
+/** The transect id the rest of the pipeline reads.
+ *
+ *  KelpQuest takes the site code off the front of it --
+ *  `transect_id.split("_")[0]` -- and the number off the back, `_T(\d+)$`.
+ *  So CNL_T1 and CNL_S24_T1 both parse, and the code is simply whatever
+ *  sits before the first underscore; a season can be carried in the code
+ *  field if this programme wants one. The `_T<n>` tail is always appended
+ *  here rather than typed, for the reason KelpQuest gives on its own
+ *  version of this field: the number is added for you "so transect 6
+ *  cannot be uploaded as transect 1 because somebody edited half the id".
+ */
+const transectId = (code, n) => (code ? `${code}_T${n}` : `T${n}`);
+
+const siteCode = (s) => cleanCode(s && s.code);
+
+/** Pull the number back out of an id this app wrote. */
+function transectNumber(name) {
+  const m = /_?T(\d+)$/i.exec(String(name || ''));
+  return m ? +m[1] : null;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Position
+ * ------------------------------------------------------------------ */
+
+/** A stamp: the instant of the press, and where the phone was.
+ *  The time is taken first and never waits on the fix -- a GNSS read that
+ *  takes two seconds must not put two seconds into the transect time. */
+function stamp(ms) {
+  const d = new Date(ms);
+  const st = { epoch_ms: ms, tc: hhmmss(d), tc25: tc25(d), position: positionAt(ms) };
+  if (!st.position) pendingFix.push(st);
+  return st;
+}
+
+function positionAt(ms) {
+  if (!lastFix) return null;
+  const age = (ms - lastFix.received_ms) / 1000;
+  if (age > 120) return null;      // older than two minutes is not where we are
+  return {
+    lat: round(lastFix.lat, 7), lon: round(lastFix.lon, 7),
+    accuracy_m: lastFix.accuracy == null ? null : round(lastFix.accuracy, 1),
+    altitude_m: lastFix.altitude == null ? null : round(lastFix.altitude, 1),
+    fix_age_s: round(age, 1),
+    source: 'phone-gnss',
+  };
+}
+
+const round = (v, n) => (v == null ? null : Math.round(v * 10 ** n) / 10 ** n);
+
+function startGeo() {
+  if (!navigator.geolocation) { paintGps(); return; }
+  // A watch that was refused never calls back again, so granting the
+  // permission afterwards would leave the badge dead until a reload. Tearing
+  // the old one down and starting again is what brings it back.
+  if (geoWatch !== null) navigator.geolocation.clearWatch(geoWatch);
+  geoWatch = navigator.geolocation.watchPosition(
+    (p) => {
+      lastFix = {
+        lat: p.coords.latitude, lon: p.coords.longitude,
+        accuracy: p.coords.accuracy, altitude: p.coords.altitude,
+        received_ms: Date.now(),
+      };
+      // Fill in any press that had no fix at the time, so a transect started
+      // before the first lock is still placed -- with its true lag recorded.
+      if (pendingFix.length) {
+        const now = Date.now();
+        pendingFix = pendingFix.filter((st) => {
+          if (now - st.epoch_ms > LATE_FIX_WINDOW_MS) return false;
+          st.position = Object.assign(positionAt(now) || {}, {
+            fix_age_s: round((now - st.epoch_ms) / 1000, 1), late: true,
+          });
+          return false;
+        });
+        save(); renderList();
+      }
+      paintGps();
+      if ($('#v-setup').classList.contains('on')) drawAnchorMap();
+    },
+    (err) => {
+      geoError = err;
+      // A timeout is the phone still looking, not a refusal. Hold on to the
+      // last fix and let positionAt's own two-minute rule retire it.
+      if (err.code !== err.TIMEOUT) lastFix = null;
+      paintGps();
+      if ($('#v-setup').classList.contains('on')) renderAnchor();
+    },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
+  );
+}
+
+/** Why there is no position, in a sentence someone on deck can act on. */
+function geoTrouble() {
+  if (!window.isSecureContext) {
+    return 'This page is not on https, so the phone will not hand over its '
+      + 'position. Open the app over https and it will.';
+  }
+  if (!navigator.geolocation) return 'This browser does not do location at all.';
+  const waiting = 'No lock yet. From cold it can take a minute with a view of the sky.';
+  if (!geoError) return waiting;
+  if (geoError.code === geoError.PERMISSION_DENIED) {
+    return 'Location is switched off for this page. Turn it back on in the '
+      + "browser's settings for this site, then reload.";
+  }
+  if (geoError.code === geoError.POSITION_UNAVAILABLE) {
+    return 'The phone cannot work out where it is. Below a steel deck it often '
+      + "cannot \u2014 step outside, or type the vessel's position in below.";
+  }
+  return waiting;
+}
+
+/** The same thing in the few words the badge has room for. */
+function geoBadgeNote() {
+  if (!window.isSecureContext) return 'not on https';
+  if (!navigator.geolocation) return 'no location here';
+  if (geoError && geoError.code === geoError.PERMISSION_DENIED) return 'location blocked';
+  if (geoError && geoError.code === geoError.POSITION_UNAVAILABLE) return 'cannot place itself';
+  return 'searching\u2026';
+}
+
+function paintGps() {
+  const el = $('#gps');
+  if (!lastFix) {
+    el.className = 'off';
+    el.innerHTML = `<b>no fix</b><span id="gpsage">${esc(geoBadgeNote())}</span>`;
+    return;
+  }
+  const age = (Date.now() - lastFix.received_ms) / 1000;
+  const acc = lastFix.accuracy == null ? NaN : lastFix.accuracy;
+  const good = acc <= 15 && age < 20;
+  el.className = good ? 'ok' : 'weak';
+  el.innerHTML = `<b>&plusmn;${Number.isFinite(acc) ? acc.toFixed(0) : '?'} m</b>`
+    + `<span id="gpsage">${age < 3 ? 'now' : `${Math.round(age)} s ago`}</span>`;
+}
+
+/* ------------------------------------------------------------------ *
+ *  The deck button
+ * ------------------------------------------------------------------ */
+
+/** Start, or end, the transect.
+ *
+ *  The press is locked for a moment afterwards. The button changes meaning
+ *  the instant it is tapped -- START becomes END -- so on a moving deck a
+ *  double tap would otherwise open a transect and immediately close it, and
+ *  the operator would be looking at a one-frame transect with no idea why.
+ *  The lock is visible as a sweep across the bottom of the button rather
+ *  than silent, so nothing feels broken while it is on. */
+function onBig() {
+  const now = Date.now();
+  if (now < pressLockUntil) return;
+  pressLockUntil = now + PRESS_LOCK_MS;
+  $('#big').disabled = true;
+  setTimeout(() => { $('#big').disabled = false; paintBig(); }, PRESS_LOCK_MS);
+
+  snapshot();
+  const r = runningT();
+  if (!r) {
+    // Pressing start is recording something, so if the day has no site yet
+    // this is the moment one exists -- an unnamed site with a transect in it
+    // is a real site that Setup is still owed.
+    const s = siteForEdit();
+    if (!s.transects) s.transects = [];
+    s.transects.push({
+      name: nextName(), start: stamp(now), end: null, pauses: [],
+      targets: { depth_m: '', altitude_m: '', speed_ms: '', light_pct: '', mode: '' },
+      notes: '',
+    });
+    S.running = { si: S.active, ti: s.transects.length - 1 };
+    buzz(40);
+    toast(`${runningT().name} started ${runningT().start.tc}`);
+  } else {
+    // An open pause closes with the transect: the vehicle is up, whatever
+    // the operator forgot to tap.
+    const open = r.pauses.find((p) => !p.end);
+    if (open) open.end = stamp(now);
+    r.end = stamp(now);
+    S.running = null;
+    buzz([30, 60, 30]);
+    // The clock on the page left the pauses out, so this says both.
+    const took = r.pauses.length
+      ? `${fmtMin(activeS(r))} surveying \u00b7 ${fmtMin(pausedS(r))} paused`
+      : fmtMin(durationS(r));
+    toast(`${r.name} ended ${r.end.tc} \u00b7 ${took}`, 'Targets', () => openSheet(findIdx(r)));
+  }
+  save(); renderAll();
+}
+
+function onPause() {
+  const r = runningT();
+  if (!r) return;
+  snapshot();
+  const open = r.pauses.find((p) => !p.end);
+  const now = Date.now();
+  buzz(25);
+  if (open) {
+    open.end = stamp(now);
+    save(); renderAll();
+    toast(`Resumed ${open.end.tc}`);
+    return;
+  }
+
+  // The pause is stamped first and stands on its own: the note sheet that
+  // opens next can be cancelled, dawdled over or never saved, and the time
+  // is already right. Time first, always -- same rule as + Note.
+  const at = stamp(now);
+  if (!at.id) at.id = `p${now}`;
+  r.pauses.push({ start: at, end: null, id: at.id });
+  save(); renderAll();
+
+  // Why the surveying stopped is the half of a pause that was missing. A
+  // pause with no reason is a hole in the record that nobody can fill in
+  // afterwards: a gap in the imagery that might be a disarm, a camera, a
+  // tether snag or the vehicle wandering off line, and those are not the
+  // same thing to anyone reading the data later.
+  openNote({ id: `n${now}`, at: { ...at }, tag: '', text: '', pause_id: at.id },
+           null, { pause: r.pauses.at(-1), transect: r });
+}
+
+function buzz(pattern) {
+  try { navigator.vibrate && navigator.vibrate(pattern); } catch {}
+}
+
+/** Seconds a transect ran, allowing for one that crosses local midnight
+ *  (the pipeline reads end < start as the next day). */
+function durationS(t) {
+  if (!t.start || !t.end) return 0;
+  const a = parseHhmmss(t.start.tc), b = parseHhmmss(t.end.tc);
+  if (a == null || b == null) return 0;
+  return (b < a ? b + SECONDS_PER_DAY : b) - a;
+}
+
+function pauseSpans(t) {
+  const a = parseHhmmss(t.start?.tc);
+  if (a == null) return [];
+  const frame = (tc) => {
+    const v = parseHhmmss(tc);
+    return v == null ? null : (v < a ? v + SECONDS_PER_DAY : v);
+  };
+  const out = [];
+  for (const p of t.pauses || []) {
+    const s = frame(p.start?.tc), e = frame(p.end?.tc);
+    if (s == null || e == null) continue;
+    out.push([s, e < s ? e + SECONDS_PER_DAY : e]);
+  }
+  out.sort((x, y) => x[0] - y[0]);
+  const merged = [];
+  for (const [s, e] of out) {
+    if (merged.length && s <= merged.at(-1)[1]) merged.at(-1)[1] = Math.max(merged.at(-1)[1], e);
+    else merged.push([s, e]);
+  }
+  return merged;
+}
+
+const pausedS = (t) => pauseSpans(t).reduce((n, [s, e]) => n + (e - s), 0);
+const activeS = (t) => durationS(t) - pausedS(t);
+
+/** When a stamp happened, in epoch ms. A retyped time has no press behind it
+ *  (or an old one), so it is read as the last time the clock said that. */
+function stampMs(st, now) {
+  if (st.epoch_ms && hhmmss(new Date(st.epoch_ms)) === st.tc) return st.epoch_ms;
+  const v = parseHhmmss(st.tc);
+  if (v == null) return null;
+  const ago = parseHhmmss(hhmmss(new Date(now))) - v;
+  return now - (ago < 0 ? ago + SECONDS_PER_DAY : ago) * 1000;
+}
+
+/** Seconds surveyed so far by a transect still running: its pauses taken out,
+ *  and an open pause counted up to now, which is what holds the clock still.
+ *  For the display only -- nothing in the file is worked out from this. */
+function runningS(t, now) {
+  const start = stampMs(t.start, now);
+  if (start == null) return 0;
+  const spans = t.pauses
+    .map((p) => [stampMs(p.start, now), p.end ? stampMs(p.end, now) : now])
+    .filter(([a, b]) => a != null && b != null)
+    .sort((x, y) => x[0] - y[0]);
+  let active = 0, from = start;
+  for (const [a, b] of spans) {
+    if (a > from) active += a - from;
+    from = Math.max(from, b);
+  }
+  return (active + Math.max(0, now - from)) / 1000;
+}
+
+function findIdx(t) {
+  for (const row of allTransects()) if (row.t === t) return row;
+  return null;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Rendering
+ * ------------------------------------------------------------------ */
+
+function renderAll() {
+  paintBig(); renderList(); renderNotes(); renderSetup(); renderSites(); renderExport();
+}
+
+function paintBig() {
+  const r = runningT();
+  document.body.classList.toggle('running', !!r);
+  document.body.classList.toggle('paused', !!(r && r.pauses.some((p) => !p.end)));
+  $('#biglabel').textContent = r ? `END ${r.name}` : `START ${nextName()}`;
+  $('#bigsub').textContent = r
+    ? `started ${r.start.tc} \u00b7 tap at the last frame`
+    : "tap at the transect's first frame";
+  $('#btn-pause').disabled = !r;
+  $('#btn-pause').textContent = r && r.pauses.some((p) => !p.end) ? 'Resume' : 'Pause';
+  $('#btn-undo').disabled = !store.get(UNDO_KEY);
+  $('#sitechip').textContent = site()?.name ? `\u00b7 ${site().name}` : '\u00b7 site not named yet';
+}
+
+function renderList() {
+  const ol = $('#list');
+  ol.innerHTML = '';
+  const rows = allTransects();
+  if (!rows.length) {
+    $('#deckhint').textContent = 'Nothing logged yet. Name the site on the Flight view first, '
+      + 'and sync the cameras from this phone so the times line up.';
+    return;
+  }
+  $('#deckhint').textContent = '';
+  for (const { t, si, ti } of rows) {
+    const li = document.createElement('li');
+    const live = S.running && S.running.si === si && S.running.ti === ti;
+    if (live) li.className = 'live';
+    const bits = [];
+    if (t.end) bits.push(fmtMin(durationS(t)));
+    // Only once it has ended: while it runs these are both zero, and a row
+    // reading "0.0 min surveying" under a transect that is plainly running
+    // reads as the app having lost it.
+    if (t.end && (t.pauses || []).length) {
+      bits.push(`${fmtMin(activeS(t))} surveying \u00b7 ${fmtMin(pausedS(t))} paused`);
+    }
+    if (t.start?.position) {
+      bits.push(`${t.start.position.lat.toFixed(5)}, ${t.start.position.lon.toFixed(5)}`
+        + (t.start.position.late ? ' (fix came late)' : ''));
+    } else if (t.start) bits.push('no position');
+    if (S.sites.length > 1) bits.unshift(S.sites[si].name || `site ${si + 1}`);
+
+    li.innerHTML = `
+      <span class="tname">${esc(t.name)}</span>
+      <span class="ttimes mono">${esc(t.start?.tc ?? '--:--:--')} &rarr; ${esc(t.end?.tc ?? (live ? 'running' : '--:--:--'))}</span>
+      <button class="tgo" type="button">Edit</button>
+      <span class="tmeta">${esc(bits.join(' \u00b7 '))}</span>`;
+    li.querySelector('.tgo').addEventListener('click', () => openSheet({ t, si, ti }));
+    ol.appendChild(li);
+  }
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** The value on the "Another project / site…" row of each picker.
+ *
+ *  Plain ASCII on purpose. This used to be '\u0000other', which looked like
+ *  the safest possible sentinel and was the opposite: these options are
+ *  written with innerHTML, innerHTML goes through the HTML parser, and the
+ *  parser replaces a NULL with U+FFFD. So the value read back off the select
+ *  was never the value written into it, every `!== OTHER` test was therefore
+ *  always true, and picking "Another site…" did not open the box to type one
+ *  in -- it quietly recorded "<U+FFFD>other" as the name of a site. That is
+ *  also why the comparison goes through isOther now rather than ===: the old
+ *  spellings are still matched, so a phone carrying one in its remembered
+ *  list is cleaned up the next time it reads it.
+ */
+const OTHER = '__other__';
+const isOther = (v) => v === OTHER || /^[\u0000\uFFFD]other$/.test(String(v ?? ''));
+
+function seenValues() {
+  let seen;
+  try { seen = JSON.parse(store.get(SEEN_KEY) || '{}'); } catch { return {}; }
+  // Strip any sentinel that an older build recorded as though somebody had
+  // typed it. Done on read rather than by migrating storage: it costs
+  // nothing, it cannot lose a real entry, and it fixes a phone in place.
+  for (const k of Object.keys(seen)) {
+    if (Array.isArray(seen[k])) seen[k] = seen[k].filter((v) => !isOther(v));
+  }
+  return seen;
+}
+
+/** The project and site pickers, and what the ids will look like.
+ *
+ *  A select rather than a free-text box with suggestions under it: on a
+ *  phone, in a swell, the roster has to be the easy path and typing the
+ *  awkward one, or the log fills up with four spellings of one place
+ *  again. Anything not on the roster is still one tap away. */
+function paintChoices() {
+  const seen = seenValues();
+  const opt = (v, label) => `<option value="${esc(v)}">${esc(label ?? v)}</option>`;
+
+  // ---- project ----------------------------------------------------
+  const extraProjects = (seen.project || []).filter((v) => !PROJECTS.includes(v));
+  const pOn = S.project && !PROJECTS.includes(S.project) && !extraProjects.includes(S.project);
+  $('#f-project').innerHTML = opt('', 'Choose a project')
+    + PROJECTS.map((v) => opt(v)).join('')
+    + (extraProjects.length
+      ? `<optgroup label="Used on this phone">${extraProjects.map((v) => opt(v)).join('')}</optgroup>` : '')
+    + (pOn ? opt(S.project) : '')
+    + opt(OTHER, 'Another project\u2026');
+  $('#f-project').value = S.project || '';
+
+  // ---- site -------------------------------------------------------
+  const regions = [];
+  for (const s of SITE_ROSTER) {
+    let g = regions.find((r) => r.region === s.region);
+    if (!g) { g = { region: s.region, names: [] }; regions.push(g); }
+    g.names.push(s.name);
+  }
+  const onRoster = new Set(SITE_ROSTER.map((s) => s.name));
+  const extraSites = (seen.site || []).filter((v) => !onRoster.has(v));
+  const here = site()?.name || '';
+  const sOn = here && !onRoster.has(here) && !extraSites.includes(here);
+  // The roster lands a moment after the first paint, and on a file:// page
+  // it never lands at all. Either way the picker says which of those it is,
+  // rather than sitting there looking like a site list that lost its sites.
+  const sitePrompt = rosterState === 'ok' ? 'Choose a site'
+    : rosterState === 'loading' ? 'Loading sites\u2026'
+      : 'No sites.csv \u2014 use Another site\u2026';
+  $('#f-site').innerHTML = opt('', sitePrompt)
+    + regions.map((g) =>
+      `<optgroup label="${esc(g.region)}">${g.names.map((v) => opt(v)).join('')}</optgroup>`).join('')
+    + (extraSites.length
+      ? `<optgroup label="Used on this phone">${extraSites.map((v) => opt(v)).join('')}</optgroup>` : '')
+    + (sOn ? opt(here) : '')
+    + opt(OTHER, 'Another site\u2026');
+  $('#f-site').value = here || '';
+
+  $('#f-project-other').style.display = 'none';
+  $('#f-site-other').style.display = 'none';
+  paintCode();
+}
+
+/** The code box, and what the next transect will actually be called. */
+function paintCode() {
+  const s = site();                       // null until this site is recorded
+  const code = siteCode(s);
+  $('#f-code').value = s?.code || '';
+  $('#idpreview').textContent = s && (s.name || code) ? nextName() : '\u2014';
+
+  $('#btn-site-done').textContent = s?.name
+    ? `Log transects at ${s.name}` : 'Log transects here';
+
+  const done = s ? s.transects.length : 0;
+  if (!s?.name) {
+    $('#codehint').textContent = 'Pick a site and the code comes with it, where this phone knows one.';
+  } else if (code) {
+    $('#codehint').textContent = `${s.name} is ${code}. Numbering restarts at each site, so the `
+      + `code is what keeps ${code}_T1 apart from the next site's T1 -- it travels with the `
+      + 'telemetry into the image classification.';
+  } else {
+    $('#codehint').textContent = `No code for ${s.name} yet. Without one the numbering has to run `
+      + 'across the whole day, because two sites both holding a T1 is rejected downstream. '
+      + 'Type it once and this phone keeps it.'
+      + (done ? ` The ${done} transect${done > 1 ? 's' : ''} already logged here will be renamed.` : '');
+  }
+}
+
+function renderSetup() {
+  $('#f-date').value = S.date;
+  paintChoices();
+  $('#f-vessel').value = S.vessel;
+  $('#f-lead').value = S.lead;
+  $('#f-personnel').value = S.personnel;
+  $('#f-ardusub').value = S.versions.ardusub;
+  $('#f-blueos').value = S.versions.blueos;
+  $('#f-cockpit').value = S.versions.cockpit;
+  $('#f-tz').value = S.timezone;
+  $$('#f-vehicle button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === S.vehicle)));
+
+  if (!$('#pre').children.length) buildChecks($('#pre'), PRE, 'pre');
+  renderAnchor();
+  PRE.forEach((_, i) => { $(`#pre-${i}`).checked = !!S.pre[i]; });
+
+  const note = $('#syncnote');
+  if (!S.synced_at) {
+    note.textContent = 'Not recorded yet. Until it is, nothing here says the cameras and this phone agree.';
+  } else {
+    const hrs = (Date.now() - S.synced_at.epoch_ms) / 3600000;
+    note.textContent = `Synced at ${S.synced_at.tc}, ${hrs < 1 ? `${Math.round(hrs * 60)} min` : `${hrs.toFixed(1)} h`} ago.`
+      + (hrs > 6 ? ' GoPro clocks drift -- worth re-syncing.' : '');
+  }
+}
+
+function buildChecks(host, items, key) {
+  items.forEach((text, i) => {
+    const id = `${key}-${i}`;
+    const l = document.createElement('label');
+    l.innerHTML = `<input type="checkbox" id="${id}"><span>${i + 1}. ${esc(text)}</span>`;
+    l.querySelector('input').addEventListener('change', (e) => {
+      S[key][i] = e.target.checked; save();
+    });
+    host.appendChild(l);
+  });
+}
+
+function renderSites() {
+  drawSitesMap();
+  const ol = $('#sitelist');
+  ol.innerHTML = '';
+  S.sites.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.style.cssText = 'border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;background:var(--panel)';
+    const n = s.transects.length;
+    li.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <b style="font-size:16px">${esc(s.name || `Site ${i + 1} (unnamed)`)}</b>
+        <button class="sec" type="button" style="min-height:40px;padding:0 12px;font-size:13px;flex:0 0 auto">
+          ${i === S.active ? 'Logging here' : 'Log here'}
+        </button>
+      </div>
+      <div style="font-size:12.5px;color:var(--body);margin-top:4px">
+        ${n} transect${n === 1 ? '' : 's'}${n ? ` \u00b7 ${s.transects.map((t) => t.name).join(', ')}` : ''}
+      </div>
+      <div style="font-size:12.5px;color:var(--body);margin-top:2px">
+        ${s.anchor ? esc(fmtDM(s.anchor.lat, s.anchor.lon)) : 'no anchor recorded'}
+      </div>`;
+    const b = li.querySelector('button');
+    b.disabled = i === S.active;
+    b.addEventListener('click', () => {
+      if (S.running) { toast('End the transect that is running first.'); return; }
+      S.active = i; save(); renderAll(); toast(`Logging to ${s.name || `site ${i + 1}`}.`);
+    });
+    ol.appendChild(li);
+  });
+  if (!S.sites.length) {
+    const li = document.createElement('li');
+    li.style.cssText = 'border:1.5px dashed var(--line);border-radius:12px;'
+      + 'padding:14px 12px;color:var(--body);font-size:13.5px';
+    li.textContent = 'No sites yet. Add one and Setup asks for its name, code and '
+      + 'anchor — or just start a transect, and the site is made for you.';
+    ol.appendChild(li);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  The transect editor
+ * ------------------------------------------------------------------ */
+
+/* Put the open transect back the way it was found. Set while the sheet is
+   open, cleared by Save and by Delete, run by anything else that closes it. */
+let sheetRevert = null;
+
+function openSheet(row) {
+  if (!row) return;
+  const { t } = row;
+  // A transect is plain JSON by construction -- it has to be, it is written
+  // out as surveys.json -- so a copy is this cheap and this complete.
+  const before = JSON.parse(JSON.stringify(t));
+  sheetRevert = () => {
+    for (const k of Object.keys(t)) delete t[k];
+    Object.assign(t, JSON.parse(JSON.stringify(before)));
+    save(); renderAll();
+  };
+  $('#sheettitle').textContent = t.name;
+  const b = $('#sheetbody');
+  b.innerHTML = `
+    <label for="s-name">Transect</label>
+    <input id="s-name" value="${esc(t.name)}" autocapitalize="characters">
+    <div class="grid2 times">
+      <div>${timeField('s-start', 'Start (TC-25)', t.start?.tc)}</div>
+      <div>${timeField('s-end', 'End (TC-25)', t.end?.tc)}</div>
+    </div>
+    <div id="s-pauses"></div>
+    <button class="sec" id="s-addpause" type="button" style="margin-top:8px">+ Add pause</button>
+    <h2>Targets</h2>
+    <div class="grid3">
+      <div><label for="s-depth">Depth m</label><input id="s-depth" inputmode="decimal" value="${esc(t.targets.depth_m)}"></div>
+      <div><label for="s-alt">Alt m</label><input id="s-alt" inputmode="decimal" value="${esc(t.targets.altitude_m)}"></div>
+      <div><label for="s-speed">Speed m/s</label><input id="s-speed" inputmode="decimal" value="${esc(t.targets.speed_ms)}"></div>
+    </div>
+    <div class="grid2">
+      <div><label for="s-light">Light %</label><input id="s-light" inputmode="numeric" value="${esc(t.targets.light_pct)}"></div>
+      <div><label for="s-mode">Mode</label>
+        <select id="s-mode">
+          <option value=""></option>
+          <option value="alt-hold">alt-hold</option>
+          <option value="manual">manual</option>
+        </select></div>
+    </div>
+    <label for="s-notes">Notes</label>
+    <textarea id="s-notes">${esc(t.notes)}</textarea>
+    <h2>Position</h2>
+    <p class="hint">${posWords(t)}</p>
+    <button class="big" id="s-save" type="button">Save and close</button>
+    <button class="big ghost" id="s-cancel" type="button">Close without saving</button>
+    <button class="big ghost" id="s-delete" type="button"
+            style="border-color:var(--stop);color:var(--stop)">Delete ${esc(t.name)}</button>`;
+  $('#s-mode').value = t.targets.mode || '';
+
+  const commit = () => {
+    const nm = $('#s-name').value.trim().toUpperCase();
+    if (nm) t.name = nm;
+    setTc(t, 'start', $('#s-start').value);
+    setTc(t, 'end', $('#s-end').value);
+    t.targets = {
+      depth_m: $('#s-depth').value.trim(), altitude_m: $('#s-alt').value.trim(),
+      speed_ms: $('#s-speed').value.trim(), light_pct: $('#s-light').value.trim(),
+      mode: $('#s-mode').value,
+    };
+    t.notes = $('#s-notes').value;
+    save(); renderAll();
+  };
+  b.querySelectorAll('input,select,textarea').forEach((el) => el.addEventListener('change', commit));
+  wireTime('#s-start'); wireTime('#s-end');
+  renderPauses(t);
+  $('#s-addpause').addEventListener('click', () => {
+    snapshot(); t.pauses.push({ start: null, end: null }); save(); renderPauses(t);
+  });
+  $('#s-save').addEventListener('click', () => {
+    commit();                    // in case a field is still focused and unblurred
+    sheetRevert = null;
+    $('#sheet').close();
+    toast(`${t.name} saved.`);
+  });
+  $('#s-cancel').addEventListener('click', () => $('#sheet').close());
+  $('#s-delete').addEventListener('click', () => {
+    if (!confirm(`Delete ${t.name}? Its times are gone for good.`)) return;
+    snapshot();
+    const r = findIdx(t);
+    S.sites[r.si].transects.splice(r.ti, 1);
+    if (S.running && S.running.si === r.si && S.running.ti === r.ti) S.running = null;
+    else if (S.running && S.running.si === r.si && S.running.ti > r.ti) S.running.ti -= 1;
+    sheetRevert = null;          // it is gone; there is nothing left to put back
+    save(); renderAll(); $('#sheet').close(); toast(`${t.name} deleted.`);
+  });
+  $('#sheet').showModal();
+}
+
+function posWords(t) {
+  const one = (label, p) => {
+    if (!p) return `${label}: no position recorded.`;
+    return `${label}: ${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`
+      + (p.accuracy_m != null ? ` (\u00b1${p.accuracy_m} m` : ' (')
+      + `, fix ${p.fix_age_s} s ${p.late ? 'after' : 'before'} the press).`;
+  };
+  return `${one('Start', t.start?.position)} ${t.end ? one('End', t.end?.position) : ''}`;
+}
+
+function timeField(id, label, value) {
+  return `<label for="${id}">${label}</label>
+    <div class="timefield">
+      <input id="${id}" class="mono" inputmode="numeric" autocomplete="off"
+             placeholder="hh:mm:ss" value="${esc(value ?? '')}">
+      <button type="button" data-now="${id}">Now</button>
+    </div>`;
+}
+
+/** Six digits, the colons added for you -- the same convention as the
+ *  desktop program's transect boxes, so a time read off a slate types the
+ *  same way in both. */
+function wireTime(sel) {
+  const el = $(sel);
+  // Tapping a filled box selects it, so the next six digits replace the time
+  // rather than being dropped. Without this, correcting a time means deleting
+  // eight characters first with a thumb on a moving boat -- and since the box
+  // stops at six digits, typing into a full one simply does nothing, which
+  // reads as the field being broken.
+  el.addEventListener('focus', () => { try { el.select(); } catch { /* ignore */ } });
+  el.addEventListener('input', () => {
+    const digits = el.value.replace(/\D/g, '').slice(0, 6);
+    const parts = [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4, 6)].filter((p) => p.length);
+    el.value = parts.join(':');
+  });
+  const btn = document.querySelector(`[data-now="${el.id}"]`);
+  if (btn) {
+    btn.addEventListener('click', () => {
+      el.value = hhmmss(new Date());
+      el.dispatchEvent(new Event('change'));
+    });
+  }
+}
+
+/** Retype a time without losing what else the stamp knows. The epoch and the
+ *  position came from the press; a corrected clock reading does not make them
+ *  wrong, so they are kept and the correction is flagged. */
+function setTc(t, which, text) {
+  const v = String(text || '').trim();
+  const cur = t[which];
+  if (!v) {
+    if (which === 'end') { t.end = null; if (!S.running) S.running = findIdx(t) ? { si: findIdx(t).si, ti: findIdx(t).ti } : null; }
+    return;
+  }
+  if (parseHhmmss(v) == null) { toast(`${v} is not hh:mm:ss -- left as it was.`); return; }
+  if (cur && cur.tc === v) return;
+  snapshot();
+  if (cur) {
+    t[which] = Object.assign({}, cur, { tc: v, tc25: `${v}:00`, edited: true, typed_tc: v });
+  } else {
+    t[which] = { epoch_ms: null, tc: v, tc25: `${v}:00`, position: null, edited: true, typed_tc: v };
+  }
+  if (which === 'end' && S.running && findIdx(t)
+      && S.running.si === findIdx(t).si && S.running.ti === findIdx(t).ti) S.running = null;
+}
+
+function renderPauses(t) {
+  const host = $('#s-pauses');
+  host.innerHTML = '';
+  (t.pauses || []).forEach((p, i) => {
+    const d = document.createElement('div');
+    d.className = 'pause';
+    d.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <b style="font-size:13px;color:var(--body)">PAUSE ${i + 1}</b>
+        <button type="button" class="sec" style="min-height:38px;padding:0 12px;font-size:12px;flex:0 0 auto">Remove</button>
+      </div>
+      <div class="grid2 times">
+        <div>${timeField(`p-${i}-s`, 'From', p.start?.tc)}</div>
+        <div>${timeField(`p-${i}-e`, 'To', p.end?.tc)}</div>
+      </div>
+      <label for="p-${i}-r">Why</label>
+      <input id="p-${i}-r" value="${esc(p.reason || '')}"
+             placeholder="ROV disarmed, camera cut out, off line…">`;
+    host.appendChild(d);
+    wireTime(`#p-${i}-s`); wireTime(`#p-${i}-e`);
+    $(`#p-${i}-r`).addEventListener('change', (e) => {
+      p.reason = e.target.value.trim();
+      save(); renderAll();
+    });
+    const push = () => {
+      const a = $(`#p-${i}-s`).value.trim(), b = $(`#p-${i}-e`).value.trim();
+      p.start = a ? Object.assign({}, p.start || {}, { tc: a }) : null;
+      p.end = b ? Object.assign({}, p.end || {}, { tc: b }) : null;
+      save(); renderList(); renderExport();
+    };
+    $(`#p-${i}-s`).addEventListener('change', push);
+    $(`#p-${i}-e`).addEventListener('change', push);
+    d.querySelector('.sec').addEventListener('click', () => {
+      snapshot(); t.pauses.splice(i, 1); save(); renderPauses(t); renderAll();
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ *  Position: reading it, writing it, drawing it
+ *
+ *  The anchor fix is the site's position for the day -- where the vessel sat
+ *  while the ROV was down. It is taken once the anchor is set and before the
+ *  vehicle goes in, which is also when the rest of this page gets filled in.
+ *
+ *  Two ways in, because both happen. The phone's own GNSS is the quick one.
+ *  But a phone in a wheelhouse, or under a flybridge, or simply cold-started
+ *  with no assistance data because there is no signal at Neah Bay, can sit
+ *  there with no fix while the vessel's own GPS has had one for an hour --
+ *  so the position can also be read off the chartplotter and typed.
+ *
+ *  Typed positions come in whatever the plotter shows, which at sea is
+ *  degrees and decimal minutes far more often than decimal degrees. Refusing
+ *  that format would mean converting by hand on a moving boat, which is how
+ *  a digit goes missing, so all three are accepted and both are displayed.
+ * ------------------------------------------------------------------ */
+
+const EARTH_R = 6371000;
+const M_PER_DEG_LAT = 111320;
+const ANCHORS_KEY = 'ccr-field-log/anchors';
+
+/** Degrees and decimal minutes: what the chartplotter shows. */
+function fmtDM(lat, lon) {
+  const one = (v, pos, neg) => {
+    const h = v < 0 ? neg : pos;
+    const a = Math.abs(v);
+    const d = Math.floor(a);
+    const m = (a - d) * 60;
+    return `${d}\u00b0 ${m.toFixed(3).padStart(6, '0')}\u2032 ${h}`;
+  };
+  return `${one(lat, 'N', 'S')}, ${one(lon, 'E', 'W')}`;
+}
+
+const fmtDD = (lat, lon) => `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+
+/** Decimal degrees, degrees + decimal minutes, or degrees-minutes-seconds.
+ *
+ *  Hemisphere letters win over signs where both are given, because a plotter
+ *  showing "122 22.573 W" copied into a box that already had a minus in it is
+ *  a position in China, and that is worth being firm about. */
+function parseLatLon(text) {
+  const t = String(text || '').toUpperCase()
+    .replace(/[\u00b0\u00ba]/g, ' ')
+    .replace(/[\u2032\u2033'"`\u00b4]/g, ' ')
+    .replace(/,/g, ' ');
+  const tokens = t.match(/-?\d+(?:\.\d+)?|[NSEW]/g);
+  if (!tokens) return null;
+  const nums = tokens.filter((x) => !/^[NSEW]$/.test(x)).map(Number);
+  const letters = tokens.filter((x) => /^[NSEW]$/.test(x));
+  if (![2, 4, 6].includes(nums.length)) return null;
+  const per = nums.length / 2;
+
+  const toDeg = (g) => {
+    const sign = g[0] < 0 ? -1 : 1;
+    const d = Math.abs(g[0]);
+    const m = per > 1 ? g[1] : 0;
+    const sec = per > 2 ? g[2] : 0;
+    if (!Number.isFinite(d) || m < 0 || m >= 60 || sec < 0 || sec >= 60) return NaN;
+    if (per > 1 && d !== Math.floor(d)) return NaN;      // 47.5 30.0 is not a position
+    return sign * (d + m / 60 + sec / 3600);
+  };
+  let lat = toDeg(nums.slice(0, per));
+  let lon = toDeg(nums.slice(per));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+  const ns = letters.find((l) => l === 'N' || l === 'S');
+  const ew = letters.find((l) => l === 'E' || l === 'W');
+  if (ns) lat = Math.abs(lat) * (ns === 'S' ? -1 : 1);
+  if (ew) lon = Math.abs(lon) * (ew === 'W' ? -1 : 1);
+  // A latitude past 90 is almost always longitude typed first. Refusing it
+  // beats accepting a position in the wrong hemisphere of the wrong ocean.
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  // Whether the hemisphere was actually stated. Every position this program
+  // has ever recorded is west of Greenwich, and a plotter reading
+  // "122 22.573 W" typed in as bare numbers parses to a longitude in China
+  // without a murmur. The parser will not guess -- it reports what it was
+  // given, and the caller says so out loud.
+  return { lat, lon, hadHemisphere: Boolean(ns && ew) };
+}
+
+/** Metres between two positions. */
+function distanceM(a, b) {
+  const r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r;
+  const dLon = (b.lon - a.lon) * r;
+  const h = Math.sin(dLat / 2) ** 2
+    + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(2)} km`);
+
+/* ---- the phone's memory of where this site is ---------------------- */
+
+function readAnchors() {
+  try { return JSON.parse(store.get(ANCHORS_KEY) || '{}'); } catch { return {}; }
+}
+
+/** Remember where this site was anchored, so the next visit has something to
+ *  check against. There is no gazetteer of these sites anywhere -- so the app
+ *  builds one out of its own use, and it is worth more than a basemap would
+ *  be: "34 m from where you anchored here in September" answers the question
+ *  a chart cannot. */
+function rememberAnchor(name, a) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key || !a) return;
+  const all = readAnchors();
+  const list = (all[key] || []).filter((x) => x.date !== S.date);
+  list.unshift({ lat: a.lat, lon: a.lon, date: S.date, name: String(name).trim() });
+  all[key] = list.slice(0, 6);
+  store.set(ANCHORS_KEY, JSON.stringify(all));
+}
+
+function pastAnchors(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return [];
+  return (readAnchors()[key] || []).filter((x) => x.date !== S.date);
+}
+
+function nearestPast(name, a) {
+  let best = null;
+  for (const past of pastAnchors(name)) {
+    const d = distanceM(a, past);
+    if (!best || d < best.d) best = { d, date: past.date };
+  }
+  return best;
+}
+
+/* ------------------------------------------------------------------ *
+ *  The map
+ *
+ *  There is no basemap. There cannot be one that is any use: the surveys are
+ *  at Neah Bay and in the San Juans where there is no signal to fetch tiles
+ *  with, and tiles fetched from somewhere else would also be telling that
+ *  somewhere else where the boat is. So this draws only what the app itself
+ *  knows -- the fixes, their accuracy, a metric grid, a scale bar and north --
+ *  and says plainly underneath that there is no coastline on it.
+ *
+ *  That is enough for what it is for. The question at the anchor is "is this
+ *  the position I think it is", and it is answered by the distance to where
+ *  this site was anchored last time, which is drawn here too. The question on
+ *  the Sites page is "where did the day go", and a scaled plot of the sites
+ *  with the distances between them answers it.
+ * ------------------------------------------------------------------ */
+
+const MAP_PAD = 30;
+const MAP_MIN_SPAN_M = 120;
+const MERC_CIRCUMFERENCE = 40075016.686;
+
+/* ---- the optional basemap ------------------------------------------
+ *
+ *  Off until somebody turns it on, and worth being plain about why. Asking
+ *  for the tile that covers a place is telling the server that serves it
+ *  roughly where the boat is, and that server is not ours. It is also useless
+ *  at the moment it would help most -- there is no signal at Neah Bay to
+ *  fetch anything with.
+ *
+ *  So it is opt-in, once, with the trade spelled out; and once a square has
+ *  been fetched the service worker keeps it for good, which means a site
+ *  whose tiles were loaded alongside the dock still draws with the network
+ *  off. The map underneath does not depend on any of it: the fixes, the grid,
+ *  the scale bar and the distances are drawn either way, and a tile that does
+ *  not arrive simply leaves its square empty.
+ * ------------------------------------------------------------------ */
+
+const TILE_HOST = 'tile.openstreetmap.org';
+const TILE_SIZE = 256;
+const TILE_MAX_Z = 19;
+const TILE_BUDGET = 40;          // a canvas this size needs about six
+const BASEMAP_KEY = 'ccr-field-log/basemap';
+const OSM_CREDIT = '\u00a9 OpenStreetMap contributors';
+
+const basemapOn = () => store.get(BASEMAP_KEY) === 'on';
+
+const tileImages = new Map();
+let tileRedraw = null;
+
+/** The tile if it is ready to draw, or null while it is on its way.
+ *
+ *  Tiles arrive whenever they arrive, so the map is drawn without them and
+ *  drawn again as they land. Redraws are collapsed into one frame: a dozen
+ *  tiles finishing together must not mean a dozen full redraws. */
+function tile(url) {
+  const have = tileImages.get(url);
+  if (have) return have.complete && have.naturalWidth ? have : null;
+  const img = new Image();
+  // Origin only: it identifies the app to the tile server, as its usage
+  // policy asks, without handing over the page's address.
+  img.referrerPolicy = 'origin';
+  img.decoding = 'async';
+  const done = () => {
+    if (tileRedraw) return;
+    tileRedraw = requestAnimationFrame(() => { tileRedraw = null; redrawMaps(); });
+  };
+  img.onload = done;
+  img.onerror = done;
+  img.src = url;
+  tileImages.set(url, img);
+  return null;
+}
+
+function redrawMaps() {
+  if ($('#v-setup')?.classList.contains('on')) drawAnchorMap();
+  if ($('#v-sites')?.classList.contains('on')) drawSitesMap();
+}
+
+/** Turn the basemap on or off, asking once before the first tile is fetched. */
+function toggleBasemap() {
+  if (basemapOn()) {
+    store.set(BASEMAP_KEY, 'off');
+    toast('Basemap off. Tiles already fetched are kept.');
+  } else {
+    const ok = confirm(
+      'Load a basemap from OpenStreetMap?\n\n'
+      + 'Asking for the tiles that cover a place tells openstreetmap.org '
+      + 'roughly where this phone is. Tiles are kept once fetched, so a site '
+      + 'loaded with signal still draws without it.\n\n'
+      + 'The fixes, grid, scale and distances are drawn either way.');
+    if (!ok) return;
+    store.set(BASEMAP_KEY, 'on');
+    toast('Basemap on. It needs signal the first time at each site.');
+  }
+  paintBasemapButtons();
+  redrawMaps();
+}
+
+function paintBasemapButtons() {
+  const on = basemapOn();
+  for (const b of $$('.basemap-toggle')) {
+    b.textContent = on ? 'Basemap on \u00b7 tap to turn off' : 'Load a basemap';
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+
+/* ---- the map ------------------------------------------------------- */
+
+/** Round numbers a person reads off a scale bar: 1, 2, 5, 10, 20, 50 ... */
+function niceStep(raw) {
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / pow;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
+}
+
+/** Web Mercator, as a fraction of the world square.
+ *
+ *  The projection has to be Mercator because the tiles are: drawing Mercator
+ *  tiles into the flat local frame this used to use would stretch them by
+ *  1/cos(latitude), which at 47 degrees north is half as tall again, and the
+ *  shoreline would sit visibly wrong against the fixes. Over the few hundred
+ *  metres a site covers Mercator is locally isotropic, so a metre is a metre
+ *  in both directions and the scale bar stays honest. */
+function mercator(lat, lon) {
+  const s = Math.sin(Math.max(-85, Math.min(85, lat)) * Math.PI / 180);
+  return {
+    mx: (lon + 180) / 360,
+    my: 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI),
+  };
+}
+
+function drawMap(canvas, pts, note) {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  // A canvas in a hidden view has no size; drawing into it would produce a
+  // blank that stays blank when the view opens.
+  if (!w || !h) return false;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const g = canvas.getContext('2d');
+  if (!g) return false;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const css = getComputedStyle(document.body);
+  const col = (n, fb) => (css.getPropertyValue(n).trim() || fb);
+  const fg = col('--fg', '#1A1A1A');
+  const body = col('--body', '#575757');
+  const line = col('--line', '#D4D4D4');
+  const action = col('--action', '#1963B0');
+  const panel = col('--panel', '#EEEEEE');
+
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = panel;
+  g.fillRect(0, 0, w, h);
+
+  if (!pts.length) {
+    g.fillStyle = body;
+    g.font = '13px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(note || 'No position yet.', w / 2, h / 2);
+    return true;
+  }
+
+  const lat0 = pts.reduce((n, p) => n + p.lat, 0) / pts.length;
+  const mPerUnit = MERC_CIRCUMFERENCE * Math.cos(lat0 * Math.PI / 180);
+  const proj = pts.map((p) => ({ ...p, ...mercator(p.lat, p.lon) }));
+
+  const reach = (p) => (p.accuracy_m || 0) / mPerUnit;
+  const minX = Math.min(...proj.map((p) => p.mx - reach(p)));
+  const maxX = Math.max(...proj.map((p) => p.mx + reach(p)));
+  const minY = Math.min(...proj.map((p) => p.my - reach(p)));
+  const maxY = Math.max(...proj.map((p) => p.my + reach(p)));
+  const floor = MAP_MIN_SPAN_M / mPerUnit;
+  const spanX = Math.max(maxX - minX, floor);
+  const spanY = Math.max(maxY - minY, floor);
+  const scale = Math.min((w - 2 * MAP_PAD) / spanX, (h - 2 * MAP_PAD) / spanY);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const sx = (x) => w / 2 + (x - cx) * scale;
+  const sy = (y) => h / 2 + (y - cy) * scale;
+  const mPerPx = mPerUnit / scale;
+
+  // ---- basemap ----
+  let asked = 0;
+  let drawn = 0;
+  if (basemapOn()) {
+    const z = Math.max(0, Math.min(TILE_MAX_Z, Math.round(Math.log2(scale / TILE_SIZE))));
+    const n = 2 ** z;
+    const tilePx = scale / n;
+    const tx0 = Math.floor((cx - (w / 2) / scale) * n);
+    const tx1 = Math.floor((cx + (w / 2) / scale) * n);
+    const ty0 = Math.floor((cy - (h / 2) / scale) * n);
+    const ty1 = Math.floor((cy + (h / 2) / scale) * n);
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= TILE_BUDGET) {
+      for (let tx = tx0; tx <= tx1; tx += 1) {
+        for (let ty = ty0; ty <= ty1; ty += 1) {
+          if (ty < 0 || ty >= n) continue;
+          asked += 1;
+          const img = tile(`https://${TILE_HOST}/${z}/${((tx % n) + n) % n}/${ty}.png`);
+          if (!img) continue;
+          // A hair of overlap: neighbouring tiles landing on fractional
+          // pixels otherwise leave hairlines between them.
+          g.drawImage(img, sx(tx / n), sy(ty / n), tilePx + 1, tilePx + 1);
+          drawn += 1;
+        }
+      }
+    }
+  }
+
+  // ---- metric grid ----
+  const step = niceStep(60 * mPerPx);
+  const stepPx = step / mPerPx;
+  g.strokeStyle = line;
+  g.globalAlpha = drawn ? 0.45 : 1;
+  g.lineWidth = 1;
+  g.beginPath();
+  for (let x = w / 2 % stepPx; x < w; x += stepPx) {
+    g.moveTo(Math.round(x) + 0.5, 0); g.lineTo(Math.round(x) + 0.5, h);
+  }
+  for (let y = h / 2 % stepPx; y < h; y += stepPx) {
+    g.moveTo(0, Math.round(y) + 0.5); g.lineTo(w, Math.round(y) + 0.5);
+  }
+  g.stroke();
+  g.globalAlpha = 1;
+
+  // ---- points, past fixes first so today's sit on top ----
+  const order = { past: 0, transect: 1, anchor: 2 };
+  for (const p of proj.sort((a, b) => (order[a.kind] ?? 1) - (order[b.kind] ?? 1))) {
+    const X = sx(p.mx);
+    const Y = sy(p.my);
+    if (p.accuracy_m && p.accuracy_m / mPerPx > 3) {
+      g.beginPath();
+      g.arc(X, Y, p.accuracy_m / mPerPx, 0, 2 * Math.PI);
+      g.fillStyle = action; g.globalAlpha = 0.12; g.fill(); g.globalAlpha = 1;
+      g.strokeStyle = action; g.setLineDash([3, 3]); g.lineWidth = 1; g.stroke();
+      g.setLineDash([]);
+    }
+    g.beginPath();
+    if (p.kind === 'past') {
+      g.arc(X, Y, 5, 0, 2 * Math.PI);
+      g.strokeStyle = body; g.lineWidth = 2; g.stroke();
+    } else if (p.kind === 'transect') {
+      g.arc(X, Y, 3.5, 0, 2 * Math.PI);
+      g.fillStyle = body; g.fill();
+      g.strokeStyle = panel; g.lineWidth = 1.5; g.stroke();
+    } else {
+      g.arc(X, Y, 7, 0, 2 * Math.PI);
+      g.fillStyle = action; g.fill();
+      g.strokeStyle = panel; g.lineWidth = 2; g.stroke();
+    }
+    if (p.label) {
+      g.font = `${p.kind === 'anchor' ? '700 ' : ''}12px system-ui, sans-serif`;
+      // Site names run long -- "Centennial Park - Sirens of Spring monument"
+      // is wider than the canvas -- so they are cut to fit, and a label that
+      // would run off the right edge is written to the left of its point
+      // instead. A clipped label names nothing.
+      const text = p.label.length > 26 ? `${p.label.slice(0, 25)}\u2026` : p.label;
+      const wide = g.measureText(text).width;
+      const left = X + 10 + wide > w - 6 && X - 10 - wide > 6;
+      g.textAlign = left ? 'right' : 'left';
+      const tx = left ? X - 10 : X + 10;
+      g.lineWidth = 3; g.strokeStyle = panel;
+      g.strokeText(text, tx, Y + 4);
+      g.fillStyle = p.kind === 'past' ? body : fg;
+      g.fillText(text, tx, Y + 4);
+    }
+  }
+
+  // ---- scale bar, north, credit ----
+  const barM = niceStep((w - 2 * MAP_PAD) / 3 * mPerPx);
+  const barPx = barM / mPerPx;
+  const bx = 12;
+  const by = h - 14;
+  g.strokeStyle = panel; g.lineWidth = 4;
+  const bar = () => {
+    g.beginPath();
+    g.moveTo(bx, by); g.lineTo(bx + barPx, by);
+    g.moveTo(bx, by - 4); g.lineTo(bx, by + 4);
+    g.moveTo(bx + barPx, by - 4); g.lineTo(bx + barPx, by + 4);
+    g.stroke();
+  };
+  bar();                                   // a halo, so it reads over a tile
+  g.strokeStyle = fg; g.lineWidth = 2; bar();
+  g.font = '11px system-ui, sans-serif'; g.textAlign = 'left';
+  g.lineWidth = 3; g.strokeStyle = panel;
+  const barLabel = barM < 1000 ? `${barM} m` : `${barM / 1000} km`;
+  g.strokeText(barLabel, bx, by - 8);
+  g.fillStyle = fg; g.fillText(barLabel, bx, by - 8);
+
+  g.textAlign = 'center';
+  g.font = '700 12px system-ui, sans-serif';
+  g.lineWidth = 3; g.strokeStyle = panel;
+  g.strokeText('N', w - 16, 20);
+  g.fillStyle = fg; g.fillText('N', w - 16, 20);
+  g.beginPath();
+  g.moveTo(w - 16, 24); g.lineTo(w - 16, 38);
+  g.moveTo(w - 16, 24); g.lineTo(w - 20, 30);
+  g.moveTo(w - 16, 24); g.lineTo(w - 12, 30);
+  g.strokeStyle = panel; g.lineWidth = 3.5; g.stroke();
+  g.strokeStyle = fg; g.lineWidth = 1.5; g.stroke();
+
+  if (drawn) {
+    // Required by the tiles' licence whenever any of them is on screen.
+    g.font = '10px system-ui, sans-serif'; g.textAlign = 'right';
+    g.lineWidth = 3; g.strokeStyle = panel;
+    g.strokeText(OSM_CREDIT, w - 6, h - 5);
+    g.fillStyle = body; g.fillText(OSM_CREDIT, w - 6, h - 5);
+  }
+  canvas.dataset.tiles = `${drawn}/${asked}`;
+  return true;
+}
+
+
+/* ---- the anchor itself -------------------------------------------- */
+
+function setAnchor(a, source) {
+  snapshot();
+  const s = siteForEdit();
+  s.anchor = {
+    lat: round(a.lat, 7), lon: round(a.lon, 7),
+    accuracy_m: a.accuracy_m ?? null,
+    source,                                  // 'phone-gnss' or 'typed'
+    tc: hhmmss(new Date()),
+    epoch_ms: Date.now(),
+  };
+  rememberAnchor(s.name, s.anchor);
+  save(); renderAll();
+  const near = nearestPast(s.name, s.anchor);
+  if (near) toast(`Anchor set \u00b7 ${fmtDist(near.d)} from ${near.date}.`);
+  else toast('Anchor set.');
+}
+
+function anchorHere() {
+  const age = lastFix ? (Date.now() - lastFix.received_ms) / 1000 : Infinity;
+  if (age <= 60) { anchorFromFix(); return; }
+  // Nothing fresh to anchor with. Ask for a position right here, on the tap.
+  // The watch started quietly on load, and a browser that was never willing to
+  // prompt for it then is far more willing during a gesture -- so this is also
+  // the only place the permission prompt reliably appears.
+  askForPosition();
+}
+
+function anchorFromFix() {
+  setAnchor({ lat: lastFix.lat, lon: lastFix.lon,
+    accuracy_m: lastFix.accuracy == null ? null : round(lastFix.accuracy, 1) }, 'phone-gnss');
+  buzz(30);
+}
+
+/** Ask the phone for a position now, and anchor on it. */
+function askForPosition() {
+  const btn = $('#btn-anchor');
+  if (btn.disabled) return;                        // already asking
+  if (!window.isSecureContext || !navigator.geolocation) { toast(geoTrouble()); return; }
+
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Asking the phone where it is\u2026';
+  const done = () => { btn.disabled = false; btn.textContent = label; };
+
+  navigator.geolocation.getCurrentPosition(
+    (p) => {
+      geoError = null;
+      lastFix = {
+        lat: p.coords.latitude, lon: p.coords.longitude,
+        accuracy: p.coords.accuracy, altitude: p.coords.altitude,
+        received_ms: Date.now(),
+      };
+      done(); paintGps(); anchorFromFix();
+      startGeo();                                  // the feed is allowed now
+    },
+    (err) => {
+      geoError = err;
+      if (err.code !== err.TIMEOUT) lastFix = null;
+      done(); paintGps(); renderAnchor();
+      toast(geoTrouble());
+    },
+    // Longer than the watch allows: someone is standing on deck waiting for
+    // this one, and a cold start on the water is slow.
+    { enableHighAccuracy: true, maximumAge: 10000, timeout: 45000 },
+  );
+}
+
+function anchorFromText() {
+  const raw = $('#f-anchor').value;
+  const got = parseLatLon(raw);
+  if (!got) {
+    toast(`Could not read "${raw.trim()}" as a position. Try 47 37.526 N 122 22.573 W.`);
+    return;
+  }
+  setAnchor(got, 'typed');
+  $('#f-anchor').value = '';
+  if (!got.hadHemisphere) {
+    toast(`No N/S/E/W given, so it was read as ${fmtDM(got.lat, got.lon)} — check it.`);
+  }
+}
+
+function renderAnchor() {
+  const s = site();
+  const a = s?.anchor ?? null;
+  const box = $('#anchorbox');
+  if (!a) {
+    box.className = 'fixbox none';
+    box.textContent = lastFix
+      ? 'Nothing recorded. The phone has a fix \u2014 tap above once the anchor is set.'
+      : `Nothing recorded. ${geoTrouble()}`;
+  } else {
+    box.className = `fixbox${a.source === 'typed' ? ' typed' : ''}`;
+    const near = nearestPast(s.name, a);   // a exists, so s does too
+    box.innerHTML = `
+      <div class="dm">${esc(fmtDM(a.lat, a.lon))}</div>
+      <div class="dd mono">${esc(fmtDD(a.lat, a.lon))}</div>
+      <div class="meta">${a.source === 'typed' ? 'Typed in' : 'From the phone'} at ${esc(a.tc)}${
+        a.accuracy_m != null ? ` \u00b7 \u00b1${a.accuracy_m} m` : ''}</div>
+      ${near ? `<div class="near">${fmtDist(near.d)} from where this site was anchored on ${esc(near.date)}.</div>`
+             : '<div class="meta">Nothing remembered for this site yet \u2014 this becomes the reference next time.</div>'}`;
+  }
+  drawAnchorMap();
+}
+
+function drawAnchorMap() {
+  const s = site();
+  const a = s?.anchor ?? null;
+  const here = s?.name || '';
+  const pts = [];
+  for (const past of pastAnchors(here)) {
+    pts.push({ lat: past.lat, lon: past.lon, kind: 'past', label: past.date });
+  }
+  if (a) {
+    pts.push({ lat: a.lat, lon: a.lon, accuracy_m: a.accuracy_m,
+      kind: 'anchor', label: here || 'anchor' });
+  } else if (lastFix) {
+    pts.push({ lat: lastFix.lat, lon: lastFix.lon, accuracy_m: lastFix.accuracy,
+      kind: 'transect', label: 'phone now' });
+  }
+  drawMap($('#anchormap'), pts, 'No anchor and no fix yet.');
+  const bits = [];
+  if (pts.length) {
+    bits.push(basemapWords($('#anchormap')));
+    bits.push(pastAnchors(here).length
+      ? 'The hollow rings are where this site was anchored before.'
+      : 'Grid squares and the bar are metres.');
+  }
+  $('#anchormapnote').textContent = bits.filter(Boolean).join(' ');
+}
+
+/** What the basemap managed, in the map's own caption.
+ *
+ *  A half-drawn basemap has to say so. Squares that did not arrive are not
+ *  a fault to hide: they mean this site has not been loaded with signal yet,
+ *  and the grid is doing the work instead. */
+function basemapWords(canvas) {
+  if (!basemapOn()) return 'Positions only \u2014 there is no coastline on this.';
+  const [drawn, asked] = (canvas.dataset.tiles || '0/0').split('/').map(Number);
+  if (!asked) return 'Positions only \u2014 the view is too wide for the basemap.';
+  if (drawn === asked) return `Basemap from OpenStreetMap \u00b7 ${OSM_CREDIT}.`;
+  if (!drawn) return 'No basemap squares yet \u2014 they need signal the first time at a site.';
+  return `Basemap part-loaded, ${drawn} of ${asked} squares \u00b7 ${OSM_CREDIT}.`;
+}
+
+function drawSitesMap() {
+  const pts = [];
+  for (const [i, st] of S.sites.entries()) {
+    if (st.anchor) {
+      pts.push({ lat: st.anchor.lat, lon: st.anchor.lon, accuracy_m: st.anchor.accuracy_m,
+        kind: 'anchor', label: st.name || `site ${i + 1}` });
+    }
+    for (const t of st.transects) {
+      const pos = t.start?.position;
+      if (pos) pts.push({ lat: pos.lat, lon: pos.lon, kind: 'transect', label: t.name });
+    }
+  }
+  drawMap($('#sitesmap'), pts, 'No anchors or transect positions recorded yet.');
+
+  const anchored = S.sites.filter((st) => st.anchor);
+  const bits = [];
+  if (pts.length) bits.push(basemapWords($('#sitesmap')));
+  if (anchored.length > 1) {
+    // The distance between the day's sites is the one number a plot like this
+    // can give that a list of coordinates cannot.
+    const legs = anchored.slice(1).map((st, i) =>
+      `${anchored[i].name || 'site'} to ${st.name || 'site'} ${fmtDist(distanceM(anchored[i].anchor, st.anchor))}`);
+    bits.push(legs.join('; ') + '.');
+  }
+  $('#sitesmapnote').textContent = bits.join(' ');
+}
+
+/* ------------------------------------------------------------------ *
+ *  Notes
+ *
+ *  A note is a moment, not a paragraph. "The feed cut out" is only useful if
+ *  it carries the second it happened: on the same TC-25 clock as the transect
+ *  times, it lands at a frame in the footage and a row in the telemetry, and
+ *  whoever is cutting the video a month later can go straight to it.
+ *
+ *  So the time is stamped when the button is pressed and the typing happens
+ *  afterwards, in a dialog that can stay open as long as it likes. The
+ *  alternative -- stamping when the note is saved -- would put however long
+ *  it took to find the words into the timestamp, which is exactly the error
+ *  the whole app exists to remove.
+ *
+ *  Notes belong to the day rather than to a transect, because the useful ones
+ *  happen between transects: the ROV disarms on the way back up, something
+ *  swims past while the vehicle is being repositioned. Which transect a note
+ *  fell inside is worked out from its time when the file is written, so a
+ *  note is never stranded by a transect being retimed afterwards.
+ * ------------------------------------------------------------------ */
+
+let noteDraft = null;      // the note being edited (a copy)
+let noteTarget = null;     // the note in S.notes it came from, or null if new
+let notePause = null;      // {pause, transect} when the note explains a pause
+
+/** Which transect a time of day falls inside, or null.
+ *
+ *  Worked out in each transect's own frame, so a note at 00:04 inside a
+ *  transect that started at 23:58 is after midnight rather than nearly a day
+ *  early -- the same convention Transect._in_frame uses. */
+function transectAt(tc) {
+  const v = parseHhmmss(tc);
+  if (v == null) return null;
+  for (const row of allTransects()) {
+    const a = parseHhmmss(row.t.start?.tc);
+    if (a == null) continue;
+    // Whole seconds at both ends. Every time here was truncated to the second
+    // when it was stamped, so measuring the open end with live elapsed
+    // milliseconds instead would put the edge a fraction of a second short --
+    // and a note pressed one second after the transect started would come back
+    // as being outside it.
+    let e = parseHhmmss(row.t.end?.tc ?? hhmmss(new Date()));
+    if (e == null) continue;
+    if (e < a) e += SECONDS_PER_DAY;
+    const nv = v < a ? v + SECONDS_PER_DAY : v;
+    if (nv >= a && nv <= e) return row;
+  }
+  return null;
+}
+
+function addNote() {
+  const at = stamp(Date.now());        // the object itself, so a late fix lands on it
+  buzz(20);
+  openNote({ id: `n${at.epoch_ms}`, at, tag: '', text: '' }, null);
+}
+
+function openNote(note, target, forPause) {
+  noteDraft = { ...note, at: { ...note.at } };
+  noteTarget = target;
+  notePause = forPause || null;
+  $('#notetitle').textContent = notePause
+    ? `Why ${notePause.transect.name} paused`
+    : (target ? 'Note' : `Note at ${note.at.tc}`);
+  $('#n-time').value = note.at.tc;
+  $('#n-text').value = note.text || '';
+  $('#n-delete').style.display = target ? '' : 'none';
+  paintChips();
+  paintNoteWhere();
+  $('#notesheet').showModal();
+}
+
+function paintChips() {
+  const host = $('#n-chips');
+  host.innerHTML = '';
+  for (const tag of NOTE_TAGS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.innerHTML = `${esc(tag.label)}<span class="why">${esc(tag.why)}</span>`;
+    const on = noteDraft.tag === tag.id;
+    b.setAttribute('aria-pressed', String(on));
+    if (on) b.style.borderColor = 'var(--action)';
+    b.addEventListener('click', () => {
+      noteDraft.tag = noteDraft.tag === tag.id ? '' : tag.id;
+      // Picking a tag used to save and close the note on the spot. It made the
+      // bare note two taps, but it also shut the sheet on anyone who tapped
+      // Observation meaning to then write down what they had observed -- which
+      // is most of the times anyone reaches for Observation. The tag selects
+      // and nothing more; Save note is the one way out.
+      paintChips();
+    });
+    host.appendChild(b);
+  }
+}
+
+function paintNoteWhere() {
+  const row = transectAt($('#n-time').value.trim() || noteDraft.at.tc);
+  const p = noteDraft.at.position;
+  const where = notePause
+    ? `${notePause.transect.name} is paused from ${notePause.pause.start.tc}. `
+      + 'Tap Resume when it is back on line.'
+    : (row ? `Inside ${row.t.name}.` : 'Between transects.');
+  const pos = p
+    ? ` Position ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} (\u00b1${p.accuracy_m} m).`
+    : ' No position recorded.';
+  $('#n-where').textContent = where + pos;
+}
+
+function saveNote() {
+  const typed = $('#n-time').value.trim();
+  if (parseHhmmss(typed) == null) { toast(`${typed} is not hh:mm:ss.`); return; }
+  if (typed !== noteDraft.at.tc) {
+    noteDraft.at = { ...noteDraft.at, tc: typed, tc25: `${typed}:00`, edited: true };
+  }
+  noteDraft.text = $('#n-text').value.trim();
+  if (!noteDraft.tag && !noteDraft.text) { toast('Pick a tag or write something.'); return; }
+
+  snapshot();
+  if (noteTarget) Object.assign(noteTarget, noteDraft);
+  else S.notes.push(noteDraft);
+
+  // The reason is written onto the pause itself as well as into the notes.
+  // survey.py ignores the extra keys, and a pause that carries its own
+  // reason can be read without re-joining it to a list of notes by time --
+  // which is the join everybody gets wrong.
+  if (notePause) {
+    const tag = tagById(noteDraft.tag);
+    notePause.pause.note_id = noteDraft.id;
+    notePause.pause.reason = [tag ? tag.label : '', noteDraft.text]
+      .filter(Boolean).join(' — ');
+  }
+  S.notes.sort((a, b) => (parseHhmmss(a.at.tc) ?? 0) - (parseHhmmss(b.at.tc) ?? 0));
+
+  const saved = noteTarget || noteDraft;
+  const tag = tagById(saved.tag);
+  const wasPause = notePause;
+  notePause = null;
+  save(); renderAll();
+  $('#notesheet').close();
+
+  if (wasPause) {
+    toast(`${wasPause.transect.name} paused ${wasPause.pause.start.tc} · ${wasPause.pause.reason}`);
+    return;
+  }
+
+  // A note saying the minute was not survey imagery, inside a transect that
+  // still claims it, is a contradiction nobody downstream can resolve. Offer
+  // the pause here, while the operator still knows what happened -- offer,
+  // not impose: only they know whether the vehicle was still on line.
+  const r = runningT();
+  if (tag?.pause && r && !r.pauses.some((x) => !x.end) && transectAt(saved.at.tc)?.t === r) {
+    toast(`${tag.label} at ${saved.at.tc}.`, `Pause ${r.name} from here`,
+      () => pauseFrom(saved.at, saved));
+  } else {
+    toast(`Noted at ${saved.at.tc}.`, 'Edit', () => openNote(saved, saved));
+  }
+}
+
+function pauseFrom(at, note) {
+  const r = runningT();
+  if (!r) { toast('That transect has ended -- add the pause from its Edit screen.'); return; }
+  if (r.pauses.some((p) => !p.end)) { toast(`${r.name} is already paused.`); return; }
+  snapshot();
+  const tag = tagById(note?.tag);
+  r.pauses.push({
+    start: { ...at }, end: null,
+    // The note that caused the pause is its reason. Coming at it from this
+    // side the two were never joined up before.
+    note_id: note?.id ?? null,
+    reason: [tag ? tag.label : '', note?.text].filter(Boolean).join(' — ') || null,
+  });
+  save(); renderAll();
+  toast(`${r.name} paused from ${at.tc}. Tap Resume when it is back on line.`);
+}
+
+function renderNotes() {
+  const ol = $('#notes');
+  ol.innerHTML = '';
+  if (!S.notes.length) {
+    $('#noteshint').textContent = 'Nothing noted. + Note stamps the moment you press it; '
+      + 'what you type afterwards does not change the time.';
+    return;
+  }
+  $('#noteshint').textContent = '';
+  for (const n of S.notes) {
+    const tag = tagById(n.tag);
+    const row = transectAt(n.at.tc);
+    const li = document.createElement('li');
+    if (tag?.pause) li.className = 'flagged';
+    li.innerHTML = `
+      <span class="ntime mono">${esc(n.at.tc)}</span>
+      <span class="ntag">${esc(tag ? tag.label : 'note')}</span>
+      <button class="tgo" type="button">Edit</button>
+      ${n.text ? `<span class="ntext">${esc(n.text)}</span>` : ''}
+      <span class="nwhere">${row ? `in ${esc(row.t.name)}` : 'between transects'}${
+        n.at.position ? '' : ' \u00b7 no position'}${n.at.edited ? ' \u00b7 time retyped' : ''}</span>`;
+    li.querySelector('.tgo').addEventListener('click', () => openNote(n, n));
+    ol.appendChild(li);
+  }
+}
+
+function deleteNote() {
+  if (!noteTarget) { $('#notesheet').close(); return; }
+  if (!confirm(`Delete the note at ${noteTarget.at.tc}?`)) return;
+  snapshot();
+  S.notes = S.notes.filter((n) => n !== noteTarget);
+  save(); renderAll();
+  $('#notesheet').close();
+  toast('Note deleted.');
+}
+
+/* ------------------------------------------------------------------ *
+ *  Checks
+ *
+ *  These mirror Site.validate and Transect.validate in
+ *  rov_imagery_processing/rov_imagery_processing/survey.py. That module is
+ *  the authority and checks again when the file is opened; the point of
+ *  repeating them here is that the deck is the only place where the mistake
+ *  can still be fixed from memory. A transect found to be wrong a week later
+ *  is guesswork.
+ * ------------------------------------------------------------------ */
+
+/** Each entry is {level, text}: 'error' is something survey.py will refuse
+ *  or something that would quietly file imagery wrongly; 'note' is worth
+ *  knowing before the boat comes in but does not stop the file being used. */
+function problems() {
+  const out = [];
+  const err = (t) => out.push({ level: 'error', text: t });
+  const note = (t) => out.push({ level: 'note', text: t });
+
+  if (!S.date) err('No date.');
+  if (!S.project.trim()) err('No project.');
+
+  const names = new Map();
+  // The same list the export writes, so a site holding nothing is not
+  // reported as a fault in a file it was never going to appear in.
+  const sites = realSites();
+  if (!sites.length) err('No sites logged.');
+  const coded = sites.filter((s) => siteCode(s));
+  if (sites.length > 1 && coded.length && coded.length < sites.length) {
+    note('Some sites today have a code and some do not, so the transect ids are '
+      + 'a mix of CNL_T1 and T1. Give every site a code, or none of them.');
+  }
+  sites.forEach((s, si) => {
+    const where = s.name || `site ${si + 1}`;
+    if (!s.name.trim()) err(`Site ${si + 1} has no name.`);
+    if (!siteCode(s) && s.transects.length) {
+      note(`${where} has no site code, so its transects are ${s.transects[0].name} rather `
+        + 'than a site-prefixed id. The code travels with the telemetry into the image '
+        + 'classification, and adding it afterwards means editing every file.');
+    }
+    if (!s.transects.length) { err(`${where} has no transects.`); return; }
+
+    s.transects.forEach((t) => {
+      names.set(t.name, (names.get(t.name) || []).concat(where));
+      const a = parseHhmmss(t.start?.tc), b = parseHhmmss(t.end?.tc);
+      if (a == null) { err(`${t.name} has no start time.`); return; }
+      if (b == null) { err(`${t.name} has no end time${S.running ? ' -- still running?' : ''}.`); return; }
+      const d = durationS(t);
+      if (d <= 0) err(`${t.name}: the end is not after the start.`);
+      else if (d > 4 * 3600) err(`${t.name} is ${(d / 3600).toFixed(1)} h long -- check the times.`);
+      else if (d < 60) note(`${t.name} is only ${fmtDur(d)} long -- a stray press?`);
+
+      // pauses: forwards, inside the transect, not overlapping
+      const spans = [];
+      (t.pauses || []).forEach((p, i) => {
+        const ps = parseHhmmss(p.start?.tc), pe = parseHhmmss(p.end?.tc);
+        if (ps == null || pe == null) { err(`${t.name} pause ${i + 1} is half filled in.`); return; }
+        const fs = ps < a ? ps + SECONDS_PER_DAY : ps;
+        let fe = pe < a ? pe + SECONDS_PER_DAY : pe;
+        if (fe < fs) fe += SECONDS_PER_DAY;
+        if (fe <= fs) { err(`${t.name} pause ${i + 1}: the end is not after the start.`); return; }
+        if (fs < a || fe > a + d) {
+          err(`${t.name} pause ${i + 1} (${p.start.tc}-${p.end.tc}) is not inside ${t.name} `
+            + `(${t.start.tc}-${t.end.tc}) -- typed against the wrong transect?`);
+          return;
+        }
+        spans.push([fs, fe, i + 1]);
+        // A pause with no reason is a hole nobody can fill in later: the
+        // imagery simply stops, and whether that was a disarm, a dead
+        // camera or the vehicle off line is not recoverable from the file.
+        if (!String(p.reason || '').trim()) {
+          note(`${t.name} pause ${i + 1} (${p.start.tc}-${p.end.tc}) does not say why. `
+            + 'Open the transect and fill in Why.');
+        }
+      });
+      spans.sort((x, y) => x[0] - y[0]);
+      for (let i = 1; i < spans.length; i += 1) {
+        if (spans[i][0] < spans[i - 1][1]) err(`${t.name}: pauses ${spans[i - 1][2]} and ${spans[i][2]} overlap.`);
+      }
+      if (spans.length && activeS(t) <= 0) err(`${t.name}: the pauses cover the whole transect.`);
+    });
+
+    // transects within a site must not overlap each other
+    const ord = s.transects
+      .filter((t) => parseHhmmss(t.start?.tc) != null && parseHhmmss(t.end?.tc) != null)
+      .map((t) => ({ t, a: parseHhmmss(t.start.tc), b: parseHhmmss(t.start.tc) + durationS(t) }))
+      .sort((x, y) => x.a - y.a);
+    for (let i = 1; i < ord.length; i += 1) {
+      if (ord[i].a < ord[i - 1].b) err(`${where}: ${ord[i - 1].t.name} and ${ord[i].t.name} overlap in time.`);
+    }
+  });
+
+  for (const [name, places] of names) {
+    if (places.length > 1) {
+      err(`${name} is used by more than one site (${places.join(', ')}). `
+        + 'Imagery is filed by transect name alone, so give each one its own name.');
+    }
+  }
+
+  // A note saying the camera died, inside a transect whose pauses do not
+  // cover that moment, means the minute is still going to be filed as survey
+  // imagery. The operator may have meant that -- only they know whether the
+  // vehicle stayed on line -- so it is worth raising, not refusing.
+  for (const n of S.notes) {
+    const tag = tagById(n.tag);
+    if (!tag?.pause) continue;
+    const row = transectAt(n.at.tc);
+    if (!row) continue;
+    const v = parseHhmmss(n.at.tc);
+    const a = parseHhmmss(row.t.start?.tc);
+    if (v == null || a == null) continue;
+    const nv = v < a ? v + SECONDS_PER_DAY : v;
+    if (!pauseSpans(row.t).some(([x, y]) => nv >= x && nv <= y)) {
+      note(`${row.t.name}: the note at ${n.at.tc} says ${tag.label.toLowerCase()}, `
+        + 'but no pause covers that moment, so the minute will be filed as survey imagery.');
+    }
+  }
+
+  if (S.running) err(`${runningT().name} is still running.`);
+  if (!S.synced_at) {
+    note('No "cameras synced" time recorded, so nothing here confirms this phone '
+      + 'and the cameras agree.');
+  } else if ((Date.now() - S.synced_at.epoch_ms) / 3600000 > 8) {
+    note('The cameras were synced more than eight hours ago -- GoPro clocks drift, '
+      + 'so check a transect against the footage.');
+  }
+  if (!S.vehicle) note('No vehicle.');
+  if (!S.personnel.trim()) note('No personnel.');
+  return out;
+}
+
+/* ------------------------------------------------------------------ *
+ *  surveys.json
+ *
+ *  The shape SurveyPlan.from_json reads: sites, each with name/project/date
+ *  and a list of transects carrying start_tc, end_tc and pauses. Everything
+ *  else below is extra, and survives on purpose -- from_json and
+ *  _transect_from ignore keys they do not know, which is what lets this app
+ *  carry the positions, the targets, the notes and the flight's own metadata
+ *  in the same file the pipeline already opens. Nothing downstream has to
+ *  change for the file to work, and nothing is thrown away.
+ * ------------------------------------------------------------------ */
+
+function num(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : s;
+}
+
+function buildPlan() {
+  const now = new Date();
+  return {
+    timezone: S.timezone,
+    sites: realSites().map((s) => ({
+      name: s.name, project: S.project, date: S.date,
+      // The site code, and below it the number the id carries. survey.py
+      // ignores both; KelpQuest reads the code off the front of the
+      // transect id and the number off the back, and this saves it
+      // re-deriving them from a string.
+      site_code: siteCode(s) || null,
+      // Extra, like the rest: survey.py builds a Site from name, project and
+      // date alone and ignores this.
+      anchor: s.anchor ? {
+        lat: s.anchor.lat, lon: s.anchor.lon,
+        accuracy_m: s.anchor.accuracy_m ?? null,
+        dm: fmtDM(s.anchor.lat, s.anchor.lon),
+        source: s.anchor.source, tc: s.anchor.tc,
+        epoch_ms: s.anchor.epoch_ms ?? null,
+      } : null,
+      transects: s.transects.map((t) => ({
+        name: t.name,
+        transect_id: t.name,
+        site_code: siteCode(s) || null,
+        transect_number: transectNumber(t.name),
+        start_tc: t.start?.tc ?? '',
+        end_tc: t.end?.tc ?? '',
+        pauses: (t.pauses || [])
+          .filter((p) => p.start?.tc && p.end?.tc)
+          .map((p) => ({
+            start_tc: p.start.tc, end_tc: p.end.tc,
+            // extra, ignored by survey.py: why the surveying stopped
+            reason: p.reason || null,
+            note_id: p.note_id || null,
+          })),
+        // ---- extra, ignored by survey.py, kept for whatever wants it ----
+        start_tc25: t.start?.tc25 ?? null,
+        end_tc25: t.end?.tc25 ?? null,
+        start_epoch_ms: t.start?.epoch_ms ?? null,
+        end_epoch_ms: t.end?.epoch_ms ?? null,
+        start_position: t.start?.position ?? null,
+        end_position: t.end?.position ?? null,
+        times_edited: !!(t.start?.edited || t.end?.edited) || null,
+        targets: {
+          depth_m: num(t.targets.depth_m), altitude_m: num(t.targets.altitude_m),
+          speed_ms: num(t.targets.speed_ms), light_pct: num(t.targets.light_pct),
+          mode: t.targets.mode || null,
+        },
+        notes: t.notes || '',
+      })),
+    })),
+    field_log: {
+      app: 'CCR ROV field log', app_version: APP_VERSION,
+      written_at_utc: now.toISOString(),
+      written_at_tc25: tc25(now),
+      clock: {
+        source: 'the phone that logged the transects',
+        cameras_synced_at_tc: S.synced_at?.tc ?? null,
+        cameras_synced_at_utc: S.synced_at ? new Date(S.synced_at.epoch_ms).toISOString() : null,
+        cameras_synced_from_this_device: S.synced_at ? true : null,
+        hours_since_sync: S.synced_at ? round((Date.now() - S.synced_at.epoch_ms) / 3600000, 2) : null,
+        server_offset_s: S.clock_check?.offset_s ?? null,
+        server_offset_checked_utc: S.clock_check ? new Date(S.clock_check.at).toISOString() : null,
+        server_offset_note: 'Seconds to add to this phone to get the server. '
+          + 'The times above are NOT corrected by it: the cameras were set from the uncorrected clock.',
+      },
+      vehicle: S.vehicle || null,
+      vessel: S.vessel || null,
+      personnel: S.personnel || null,
+      data_entry_lead: S.lead || null,
+      logged_on: S.device_label || null,
+      versions: {
+        ardusub: S.versions.ardusub || null,
+        blueos: S.versions.blueos || null,
+        cockpit: S.versions.cockpit || null,
+      },
+      notes: S.notes.map((n) => ({
+        tc: n.at.tc,
+        tc25: n.at.tc25 ?? null,
+        epoch_ms: n.at.epoch_ms ?? null,
+        tag: n.tag || null,
+        text: n.text || '',
+        // Resolved here rather than stored, so retiming a transect afterwards
+        // cannot leave a note claiming to be inside one it no longer is.
+        in_transect: transectAt(n.at.tc)?.t.name ?? null,
+        position: n.at.position ?? null,
+        time_edited: n.at.edited ? true : null,
+      })),
+      preflight: Object.fromEntries(PRE.map((t, i) => [t, !!S.pre[i]])),
+      postflight: Object.fromEntries(POST.map((t, i) => [t, !!S.post[i]])),
+      checks_at_write: problems().map((f) => `${f.level}: ${f.text}`),
+    },
+  };
+}
+
+const planText = () => JSON.stringify(buildPlan(), null, 2);
+
+/** One tab-separated row per transect, for the team's flight-log
+ *  spreadsheet: the columns survey_log/ROV_survey_flights.csv keeps, in its
+ *  order, minus the ones only a human can fill in. */
+function csvText() {
+  const rows = [['date', 'program', 'location', 'transect', 'vehicle', 'start', 'end', 'pauses', 'note']];
+  for (const { t, si } of allTransects()) {
+    rows.push([
+      S.date, S.project, S.sites[si].name, t.name, S.vehicle,
+      t.start?.tc ?? '', t.end?.tc ?? '',
+      (t.pauses || []).filter((p) => p.start?.tc && p.end?.tc)
+        .map((p) => `${p.start.tc}-${p.end.tc}`).join('; '),
+      noteColumn(t),
+    ]);
+  }
+  return rows.map((r) => r.join('\t')).join('\n');
+}
+
+/** The note column for one transect: what was typed on its Edit screen, then
+ *  every timestamped note that falls inside it. The spreadsheet has one notes
+ *  column and no way to hold a time of its own, so each note carries its own. */
+function noteColumn(t) {
+  const bits = [(t.notes || '').replace(/\s+/g, ' ').trim()];
+  for (const n of S.notes) {
+    if (transectAt(n.at.tc)?.t !== t) continue;
+    const tag = tagById(n.tag);
+    bits.push(`${n.at.tc} ${[tag?.label, n.text].filter(Boolean).join(': ')}`);
+  }
+  return bits.filter(Boolean).join(' | ');
+}
+
+function renderExport() {
+  // Post-flight is built and read here rather than in renderSetup, so that
+  // each of the two lists is put together by the view that shows it.
+  $('#btn-share').textContent = `Share ${fileName()}`;
+  $('#btn-download').textContent = `Download ${fileName()}`;
+  if (!$('#post').children.length) buildChecks($('#post'), POST, 'post');
+  POST.forEach((_, i) => { $(`#post-${i}`).checked = !!S.post[i]; });
+
+  const ul = $('#issues');
+  const found = problems();
+  ul.innerHTML = '';
+  const n = allTransects().length;
+  if (!found.some((f) => f.level === 'error')) {
+    const li = document.createElement('li');
+    li.className = 'ok';
+    li.textContent = `${n} transect${n === 1 ? '' : 's'}, nothing that would stop the file being read.`;
+    ul.appendChild(li);
+  }
+  // Errors first: on a boat coming in, the top of the list is all that gets read.
+  for (const f of [...found].sort((x, y) => (x.level === y.level ? 0 : x.level === 'error' ? -1 : 1))) {
+    const li = document.createElement('li');
+    li.textContent = f.text;
+    if (f.level === 'note') li.style.borderLeftColor = 'var(--warn)';
+    ul.appendChild(li);
+  }
+  // Serialising the day on every press would be wasted work while the view
+  // is hidden, and the Transects view is where the presses happen.
+  $('#json').textContent = $('#v-export').classList.contains('on') ? planText() : '';
+}
+
+/** What the file is called, shared or downloaded.
+ *
+ *  Not surveys.json, though that is the name the flight folder holds. Files
+ *  leaving a phone pile up beside every other day's, and three of them called
+ *  surveys.json arrive as surveys (1).json or surveys_9683.json, at which
+ *  point the only way to tell Tuesday from Wednesday is to open them. The date
+ *  goes in the name and the day's site codes after it, so the right one is
+ *  recognisable without being opened. ROV Flight Operations imports it under
+ *  any name and writes surveys.json itself; only somebody copying it into the
+ *  flight folder by hand has to rename it, and the hint on the page says so.
+ */
+function fileName() {
+  const codes = [...new Set(S.sites.map(siteCode).filter(Boolean))];
+  // Four sites in a day is rare and a filename that long is unreadable.
+  const tail = codes.length > 3
+    ? `${codes.slice(0, 3).join('-')}+${codes.length - 3}`
+    : codes.join('-');
+  return `surveys_${S.date || todayISO()}${tail ? `_${tail}` : ''}.json`;
+}
+
+async function shareFile() {
+  const text = planText();
+  const file = new File([text], fileName(), { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: fileName() }); return; }
+    catch (ex) { if (ex && ex.name === 'AbortError') return; }
+  }
+  downloadFile(text, fileName(), 'application/json');
+  toast(`This phone cannot share files -- downloaded as ${fileName()}.`);
+}
+
+function downloadFile(text, name, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function copyText(text, what) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`${what} copied.`);
+  } catch {
+    // Clipboard is blocked without a secure context or a user gesture the
+    // browser believes in. A selectable block always works.
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;top:10%;left:5%;width:90%;height:60%;z-index:99;font-size:11px';
+    document.body.appendChild(ta); ta.select();
+    toast('Select all and copy, then tap here.', 'Close', () => ta.remove());
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Clock check
+ *
+ *  A browser cannot speak NTP, so this is the next best thing: the Date
+ *  header of a no-cache request to this app's own origin, with the round
+ *  trip halved. HTTP dates have one-second resolution, so treat the answer
+ *  as +/- a second or so -- enough to catch a phone that is half a minute
+ *  out, which is the failure that matters, and not enough to tune anything.
+ * ------------------------------------------------------------------ */
+async function clockCheck() {
+  const btn = $('#btn-clockcheck');
+  btn.disabled = true; btn.textContent = 'Checking\u2026';
+  try {
+    const t1 = Date.now();
+    const res = await fetch(`./manifest.webmanifest?clock=${t1}`, { method: 'HEAD', cache: 'no-store' });
+    const t4 = Date.now();
+    const hdr = res.headers.get('date');
+    if (!hdr) throw new Error('the server sent no Date header');
+    const server = Date.parse(hdr);
+    if (!Number.isFinite(server)) throw new Error('unreadable Date header');
+    const offset = (server + (t4 - t1) / 2) - t4;
+    S.clock_check = { offset_s: round(offset / 1000, 2), at: Date.now(), rtt_ms: t4 - t1 };
+    save();
+    paintClockNote();
+    toast(`This phone is ${Math.abs(offset / 1000).toFixed(1)} s `
+      + `${offset > 0 ? 'behind' : 'ahead of'} the server (\u00b11 s).`);
+  } catch (ex) {
+    toast(`Could not check the clock: ${ex.message}. Offline is the usual reason.`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Check this clock against a time server';
+  }
+}
+
+function paintClockNote() {
+  const el = $('#clocknote');
+  const bits = ['phone clock'];
+  let bad = false;
+  if (S.synced_at) {
+    const h = (Date.now() - S.synced_at.epoch_ms) / 3600000;
+    bits.push(h < 1 ? `cameras synced ${Math.round(h * 60)} min ago` : `cameras synced ${h.toFixed(1)} h ago`);
+    if (h > 6) bad = true;
+  } else {
+    bits.push('cameras not synced from here');
+    bad = true;
+  }
+  const c = S.clock_check;
+  if (c) {
+    bits.push(Math.abs(c.offset_s) < 1 ? 'on time' : `${Math.abs(c.offset_s).toFixed(1)} s ${c.offset_s > 0 ? 'slow' : 'fast'}`);
+    if (Math.abs(c.offset_s) >= 1) bad = true;
+  }
+  el.textContent = bits.join(' \u00b7 ');
+  el.className = bad ? 'bad' : '';
+}
+
+/* ------------------------------------------------------------------ *
+ *  Chrome
+ * ------------------------------------------------------------------ */
+
+let toastTimer = null;
+function toast(msg, actionLabel, action) {
+  const el = $('#toast');
+  el.textContent = msg;
+  if (actionLabel && action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = actionLabel;
+    b.addEventListener('click', () => { el.classList.remove('on'); action(); });
+    el.appendChild(b);
+    el.style.pointerEvents = 'auto';
+  } else {
+    el.style.pointerEvents = 'none';
+  }
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), actionLabel ? 7000 : 3200);
+}
+
+function showView(name) {
+  $$('.view').forEach((v) => v.classList.toggle('on', v.id === `v-${name}`));
+  $$('nav button').forEach((b) => {
+    if (b.dataset.view === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  if (name === 'export') renderExport();
+  // Canvases in a hidden section measure zero, so whatever was drawn while
+  // this view was away is a blank. Draw again now that it has a size.
+  if (name === 'setup') drawAnchorMap();
+  if (name === 'sites') drawSitesMap();
+  document.querySelector('main').scrollTop = 0;
+}
+
+/** Keep the screen awake while the Transects view is up: a phone that sleeps
+ *  mid-transect costs a tap and a few seconds to wake, unlock and find the
+ *  button again, and those seconds land in the transect time. */
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { /* denied, or not supported: nothing to do */ }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Start
+ * ------------------------------------------------------------------ */
+
+function bindFields() {
+  const bind = (sel, set) => $(sel).addEventListener('change', (e) => { set(e.target.value); save(); renderAll(); });
+  bind('#f-date', (v) => { S.date = v; });
+  const pickOther = (sel, box) => {
+    $(sel).addEventListener('change', (e) => {
+      if (!isOther(e.target.value)) return;
+      const el = $(box);
+      el.style.display = '';
+      el.value = '';
+      el.focus();
+    });
+  };
+  pickOther('#f-project', '#f-project-other');
+  pickOther('#f-site', '#f-site-other');
+
+  const setProject = (v) => { S.project = String(v).trim(); remember('project', v); save(); renderAll(); };
+  $('#f-project').addEventListener('change', (e) => {
+    if (!isOther(e.target.value)) setProject(e.target.value);
+  });
+  $('#f-project-other').addEventListener('change', (e) => setProject(e.target.value));
+
+  const setSite = (v) => {
+    const s = siteForEdit();
+    const was = siteCode(s);
+    s.name = String(v).trim();
+    remember('site', s.name);
+    // A site the phone already has a code for brings it along; one it does
+    // not keeps whatever is in the box, so a code typed first is not lost
+    // by then choosing the site it belongs to.
+    const found = codeFor(s.name);
+    if (found) s.code = found;
+    if (siteCode(s) !== was) recodeSite(s, was);
+    save(); renderAll();
+  };
+  $('#f-site').addEventListener('change', (e) => {
+    if (!isOther(e.target.value)) setSite(e.target.value);
+  });
+  $('#f-site-other').addEventListener('change', (e) => setSite(e.target.value));
+
+  $('#f-code').addEventListener('change', (e) => {
+    const s = siteForEdit();
+    const was = siteCode(s);
+    s.code = cleanCode(e.target.value);
+    rememberCode(s.name, s.code);
+    const moved = recodeSite(s, was);
+    save(); renderAll();
+    if (moved) toast(`${moved} transect${moved > 1 ? 's' : ''} renamed to ${siteCode(s)}_T1...`);
+  });
+  bind('#f-vessel', (v) => { S.vessel = v.trim(); });
+  bind('#f-lead', (v) => { S.lead = v.trim(); });
+  bind('#f-personnel', (v) => { S.personnel = v.trim(); });
+  bind('#f-ardusub', (v) => { S.versions.ardusub = v.trim(); });
+  bind('#f-blueos', (v) => { S.versions.blueos = v.trim(); });
+  bind('#f-cockpit', (v) => { S.versions.cockpit = v.trim(); });
+
+  $$('#f-vehicle button').forEach((b) => b.addEventListener('click', () => {
+    S.vehicle = S.vehicle === b.dataset.v ? '' : b.dataset.v;
+    save(); renderAll();
+  }));
+
+  $('#big').addEventListener('click', onBig);
+  $('#btn-pause').addEventListener('click', onPause);
+  $('#btn-note').addEventListener('click', addNote);
+  $('#n-save').addEventListener('click', saveNote);
+  $('#n-delete').addEventListener('click', deleteNote);
+  $('#note-cancel').addEventListener('click', () => $('#notesheet').close());
+  $('#notesheet').addEventListener('close', () => {
+    if (notePause) {
+      toast(`${notePause.transect.name} is paused from ${notePause.pause.start.tc} `
+        + 'with no reason given.');
+    }
+    notePause = null;
+  });
+
+  // Cancel, the header's Cancel, Escape, the back gesture: everything that
+  // leaves the transect sheet other than Save puts the transect back.
+  $('#s-cancel-top').addEventListener('click', () => $('#sheet').close());
+  $('#sheet').addEventListener('close', () => {
+    if (!sheetRevert) return;
+    const put = sheetRevert; sheetRevert = null; put();
+  });
+  // Wired once: the note dialog's markup is static, so wiring it on each open
+  // would stack a new listener on every note of the day.
+  wireTime('#n-time');
+  $('#n-time').addEventListener('change', paintNoteWhere);
+  $('#btn-undo').addEventListener('click', undo);
+  $('#btn-labs').addEventListener('click', () => window.open(LABS_URL, '_blank', 'noopener'));
+  $('#btn-synced').addEventListener('click', () => {
+    const now = Date.now();
+    S.synced_at = { epoch_ms: now, tc: hhmmss(new Date(now)) };
+    save(); renderAll(); paintClockNote();
+    toast(`Recorded: cameras synced at ${S.synced_at.tc}.`);
+  });
+  $('#btn-clockcheck').addEventListener('click', clockCheck);
+  $$('.basemap-toggle').forEach((b) => b.addEventListener('click', toggleBasemap));
+  $('#btn-anchor').addEventListener('click', anchorHere);
+  $('#btn-anchor-set').addEventListener('click', anchorFromText);
+  $('#f-anchor').addEventListener('keydown', (e) => { if (e.key === 'Enter') anchorFromText(); });
+  $('#btn-anchor-clear').addEventListener('click', () => {
+    if (!site()?.anchor) return;
+    snapshot(); site().anchor = null; save(); renderAll(); toast('Anchor cleared.');
+  });
+  // The drawing is sized in CSS pixels, so a rotation or a split screen
+  // leaves it stretched until it is drawn again.
+  window.addEventListener('resize', () => { drawAnchorMap(); drawSitesMap(); });
+
+  $('#btn-addsite').addEventListener('click', () => {
+    if (S.running) { toast('End the transect that is running first.'); return; }
+    snapshot();
+    // Blank, and named on Setup rather than in a window.prompt. The prompt was
+    // quick and it was also the one place a site name was typed free-hand,
+    // which is the whole thing the roster exists to stop -- and a standalone
+    // PWA is allowed to refuse to show one at all. Setup has the picker, the
+    // code box and the anchor, which is the rest of what a new site needs
+    // anyway, so the add lands there and Log transects here leads out.
+    // Not pushed: pointing one past the end is "a new site, nothing in it
+    // yet", and the site itself appears the moment Setup records something.
+    // Walking away from here therefore leaves no empty site behind.
+    S.active = S.sites.length;
+    save(); renderAll(); showView('setup');
+    $('#f-site').focus();
+    toast('New site. Name it here, then log transects.');
+  });
+
+  $('#btn-site-done').addEventListener('click', () => showView('transects'));
+
+  $('#btn-share').addEventListener('click', shareFile);
+  $('#btn-download').addEventListener('click', () => downloadFile(planText(), fileName(), 'application/json'));
+  $('#btn-copy').addEventListener('click', () => copyText(planText(), 'surveys.json'));
+  $('#btn-csv').addEventListener('click', () => copyText(csvText(), `${allTransects().length} row(s)`));
+  $('#btn-reset').addEventListener('click', () => {
+    const n = allTransects().length;
+    if (!confirm(`Clear the day? ${n} transect${n === 1 ? '' : 's'} will be gone from this phone. `
+      + 'Export first if you have not.')) return;
+    snapshot();
+    S = blankDay(); save(); renderAll(); showView('setup');
+    toast('Cleared. The flight details are blank again.');
+  });
+
+  $$('nav button').forEach((b) => b.addEventListener('click', () => {
+    showView(b.dataset.view);
+    keepAwake(b.dataset.view === 'transects');
+  }));
+}
+
+/** Project and site names typed before, offered as suggestions: the same
+ *  handful recur all season and retyping them is where typos come from. */
+function remember(key, value) {
+  const v = String(value || '').trim();
+  if (!v) return;
+  let seen = {};
+  try { seen = JSON.parse(store.get(SEEN_KEY) || '{}'); } catch {}
+  seen[key] = Array.from(new Set([v, ...(seen[key] || [])])).slice(0, 25);
+  store.set(SEEN_KEY, JSON.stringify(seen));
+  paintSuggestions();
+}
+
+function paintSuggestions() {
+  paintChoices();
+}
+
+let ticks = 0;
+function tick() {
+  if (document.hidden) return;
+  ticks += 1;
+  const now = new Date();
+  const t = tc25(now);
+  $('#tc25hms').textContent = t.slice(0, 8);
+  $('#tc25ff').textContent = t.slice(8);
+  const r = runningT();
+  if (r && r.start) {
+    const secs = runningS(r, now.getTime());
+    const open = r.pauses.find((p) => !p.end);
+    $('#bannertext').textContent = open ? `${r.name} paused since ${open.start.tc}` : `${r.name} running`;
+    $('#bannerclock').textContent = fmtDur(secs);
+    $('#elapsed').innerHTML = `started ${esc(r.start.tc)} \u00b7 <b>${fmtDur(secs)}</b>`;
+  } else {
+    $('#elapsed').textContent = '';
+  }
+  // The fix's age only has to be right to the second.
+  if (lastFix && ticks % 20 === 0) paintGps();
+}
+
+function init() {
+  bindFields();
+  paintBasemapButtons();
+  paintSuggestions();
+  loadRoster();
+  renderAll();
+  paintClockNote();
+  startGeo();
+  tick();
+  setInterval(tick, 50);   // 20 Hz: the frames digit moves at 25
+  setInterval(paintClockNote, 60000);
+  keepAwake(true);
+  if (!storageWorks) {
+    toast('This browser will not let the app save. The day is held in memory only '
+      + 'and a reload loses it -- export often.');
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && $('#v-transects').classList.contains('on')) keepAwake(true);
+  });
+  if (!S.project && !allTransects().length) showView('setup');
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  }
+}
+
+init();
+</script>
+</body>
+</html>

@@ -98,8 +98,11 @@ def fed(app, monkeypatch):
         live.reset_streams()
 
 
-def test_the_beams_are_drawn_where_they_point(fed, app):
+def test_the_beams_are_drawn_where_they_point(fed, app, monkeypatch):
     page = fed
+    # At a width with room for the titles in full. The window cannot be wider
+    # than its screen, and on a CI runner's they are cut short, as designed.
+    monkeypatch.setattr(page.beams, "winfo_width", lambda: int(900 * page._scale()))
     page._draw_beams()
     texts = [page.beams.itemcget(i, "text") for i in page.beams.find_all()
              if page.beams.type(i) == "text"]

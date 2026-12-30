@@ -3,6 +3,11 @@ name: ROV programs
 # ROV Flight Operations and ROV Imagery Processing. Each is self-contained, so
 # each is installed, linted and tested on its own -- a change to one must not
 # be able to pass by leaning on the other.
+#
+# The field log is here too, because what its tests check is the contract
+# between the phone and those two programs: the file it writes, the clock it
+# writes it in, and the checklists it carries. A change to survey.py or tc25.py
+# that breaks the phone should fail here, not in the field.
 on:
   push:
     branches: [main]
@@ -10,12 +15,16 @@ on:
       - "rov_flight_ops/**"
       - "rov_imagery_processing/**"
       - "mcap_to_csv/**"
+      - "field_log/**"
+      - "field_checklist/**"
       - ".github/workflows/rov-programs-ci.yml"
   pull_request:
     paths:
       - "rov_flight_ops/**"
       - "rov_imagery_processing/**"
       - "mcap_to_csv/**"
+      - "field_log/**"
+      - "field_checklist/**"
       - ".github/workflows/rov-programs-ci.yml"
   workflow_dispatch:
 
@@ -96,3 +105,16 @@ jobs:
       - name: Test
         # ffmpeg comes from the imageio-ffmpeg wheel, so nothing to install.
         run: pytest -q
+
+  field-log:
+    # Standard library only, and it reads the two programs straight off the
+    # checkout rather than installing them -- so it is seconds, and it runs
+    # anywhere. Linux: nothing it touches is Windows-only.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test
+        run: python field_log/test_field_log.py

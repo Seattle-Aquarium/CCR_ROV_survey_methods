@@ -639,6 +639,28 @@ are added for you) and press **Save**. The plan is written into the flight
 folder as `surveys.json`; it is what every later step — and ROV Imagery
 Processing — reads.
 
+#### Import phone log
+
+If the day was logged on the [field log app](../field_log/README.md), press
+**Import phone log…** instead of typing, and pick the file from the phone. Any
+file name works. The flight folder has to be chosen first. Then:
+
+* the phone's file is kept, unchanged, as `field_log.json`. It holds the
+  positions, notes, pause reasons and checklists, which `surveys.json` does not;
+  a second, different export is kept as `field_log_2.json`;
+* the times go into the boxes and are saved as `surveys.json`, ready for
+  *Transects only* on BlueOS logs;
+* if something is incomplete — a transect never ended, a project missing — the
+  message says what. The times are loaded but **not saved**: fix them, then press
+  **Save**;
+* sites with no transects are left out;
+* it asks first if the log's date is not the folder's, or if transects are
+  already there. It refuses a log whose timezone is not Pacific, because every
+  time here is read as Pacific.
+
+**Save** also keeps the phone's file as `field_log.json` if it was copied into
+the folder as `surveys.json` by hand.
+
 #### Pauses
 
 Sometimes the vehicle is on transect and something goes wrong — Cockpit
@@ -945,6 +967,7 @@ vehicle's SD card.
 ```
 2026_09_16_Centennial/
     surveys.json                 the transect plan (Transects > Save)
+    field_log.json               the phone's log, unchanged (Import phone log)
     logs/
         mcap/                    recordings downloaded from the Pi
         mcap_video/<recording>/  the forward camera, extracted by BlueOS

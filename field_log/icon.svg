@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="CCR field log">
+  <rect width="512" height="512" rx="96" fill="#0C2340"/>
+  <rect x="64" y="150" width="384" height="14" rx="7" fill="#00C389"/>
+  <rect x="64" y="340" width="384" height="14" rx="7" fill="#3CCBDA"/>
+  <g fill="#FFFFFF" font-family="Helvetica,Arial,sans-serif" font-weight="700" font-size="112" text-anchor="middle">
+    <text x="256" y="292">TC25</text>
+  </g>
+</svg>

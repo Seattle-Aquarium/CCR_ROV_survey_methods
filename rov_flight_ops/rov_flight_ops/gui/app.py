@@ -42,7 +42,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from .. import diagnostics, discovery, logprofile, settings, shelf
+from .. import diagnostics, discovery, logprofile, phonelog, settings, shelf
 from ..config import AppConfig
 from ..survey import PLAN_FILENAME, Site, SurveyPlan, plan_path
 from . import theme as T
@@ -697,6 +697,9 @@ class App(Shell):
             return
         try:
             out = plan_path(self.flight_dir, for_writing=True)
+            kept = phonelog.keep_before_overwriting(self.flight_dir)
+            if kept is not None:
+                self._log(f"Kept the phone's log as {kept.name}")
             self._plan().save(out)
             self._log(f"Saved transects to {out}")
             self.status.configure(text=f"Transects saved to {PLAN_FILENAME}.")
@@ -714,6 +717,63 @@ class App(Shell):
             self._log(f"Loaded transects from {Path(p).name}")
         except Exception as ex:
             messagebox.showerror(APP_NAME, f"Could not load: {ex}")
+
+    def _import_phone_log(self) -> None:
+        """The field log app's file: kept whole, and its times saved."""
+        flight = self.flight_dir
+        if not flight:
+            messagebox.showinfo(APP_NAME, "Choose a flight folder on Monitoring "
+                                          "first — the phone log is saved into it.")
+            return
+        downloads = Path.home() / "Downloads"
+        p = filedialog.askopenfilename(
+            title="Import phone log",
+            initialdir=str(downloads if downloads.is_dir() else flight),
+            filetypes=[("Phone log", "*.json")])
+        if not p:
+            return
+        try:
+            phone = phonelog.read(p)
+        except phonelog.PhoneLogError as ex:
+            messagebox.showerror(APP_NAME, str(ex))
+            return
+
+        # Said before anything is replaced: a wrong day's log has perfectly
+        # plausible times in it, and nothing later would notice.
+        asks = []
+        _, folder_date = _guess_from_path(flight)
+        if folder_date and phone.dates != [folder_date]:
+            asks.append(f"The phone log is for {', '.join(phone.dates)}, but "
+                        f"this flight folder is dated {folder_date}.")
+        there = [t for s in self._plan().sites for t in s.transects
+                 if t.start_tc or t.end_tc]
+        if there or plan_path(flight).is_file():
+            asks.append("This replaces the transects already entered or saved "
+                        "for this flight.")
+        if asks and not messagebox.askyesno(
+                APP_NAME, "\n\n".join(asks) + "\n\nImport "
+                + ", ".join(phone.transects) + "?", icon="warning", default="no"):
+            return
+
+        try:
+            kept = phonelog.keep(phone.raw, flight)
+            self._apply_plan(phone.plan)
+            self._log(f"Imported {Path(p).name}; the original is kept as "
+                      f"{kept.name}")
+            for note in phone.notes:
+                self._log(f"Phone log: {note}")
+            if not phone.problems:
+                self._save_plan()
+                return
+        except Exception as ex:
+            messagebox.showerror(APP_NAME, f"Could not import: {ex}")
+            return
+        self.status.configure(text="Phone log imported, not saved: it needs fixing.")
+        messagebox.showwarning(
+            APP_NAME,
+            "The phone log is in, but these need fixing before the times can "
+            "be used:\n\n• " + "\n• ".join(phone.problems[:10])
+            + "\n\nFix them on the Transects tab, then press Save.")
 
     # ------------------------------------------------------------------
 
